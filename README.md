@@ -1,19 +1,37 @@
-# fin-rag (금융 약관·공시 RAG 스타터)
+# fin-rag (금융 약관 개정 분석 및 근거 검증 RAG 시스템)
 
-금융 상품설명서·약관 PDF를 파싱하고, 근거 조항(출처)과 함께 답변하는 1주차 스타터 템플릿입니다.
+구버전·신버전 금융 약관 PDF를 조항 단위로 파싱·매칭해 개정 영향(금액·기간·조건 변경)을 분석하고, `chunk_id` 기반 원문 근거 검증 차단 게이트와 3종 정량 비교 실험 하네스를 제공하는 RAG 시스템입니다.
+
+## 핵심 기능 (v1)
+
+- **조항 단위 분할 (`app/chunker.py`):** `제N조(제목)` 패턴으로 분할하고 페이지 경계에 걸친 조항을 병합합니다. 문서 경계(`source`)에서 병합을 차단하고, 본문의 조항 참조(`제2조에 따른...`) 오분할을 방지하며, 모든 청크에 전역 고유 `chunk_id`를 부여합니다.
+- **하이브리드 검색 (`app/retriever.py`):** 표준 라이브러리 기반 BM25 + 벡터 검색을 RRF로 결합합니다. 정렬용 `rank_score`와 답변 보류 판단용 원시 `relevance_score`를 분리합니다.
+- **근거 검증 차단 게이트 (`app/verifier.py`):** 검색 관련성이 낮거나, 모델이 반환한 `chunk_id`가 검색 결과에 없거나, 답변의 수치(부호·단위 포함, 예: `-1.5%`, `30일`)가 **실제로 인용한 조항 원문**에 없으면 답변을 보류 메시지(`ABSTAIN_MESSAGE`)로 교체합니다.
+- **구/신 약관 개정 비교 (`app/diff.py`, `POST /compare`):** 조항 번호가 밀리거나 표현이 바뀐 구/신 조항을 제목·본문 유사도로 1:1 매칭하고, 수치 변경점(`removed_numbers`, `added_numbers`)을 추출해 근거 검증된 요약 답변을 제공합니다.
+- **정량 비교 실험 하네스 (`eval/run_eval.py`):** 청킹 방식에 독립적인 `(source, page, must_contain)` 정답 기준으로 ① 청킹, ② 검색, ③ 근거 검증 게이트 전·후를 자동 측정합니다.
 
 ## 폴더 구조
 
 ```text
 fin-rag/
-├── data/               # 여기에 금융 약관/공시 PDF 파일을 넣으세요
+├── data/                 # 금융 약관 PDF (구버전/신버전, 비공개 문서는 커밋 금지)
 ├── app/
-│   ├── parser.py       # PDF 페이지별 텍스트 추출
-│   └── main.py         # FastAPI 서버 (/health, /ask)
-├── tests/
-│   └── test_parser.py  # 파서 간단 테스트
-├── .env.example        # API 키 설정 예시
-└── requirements.txt
+│   ├── parser.py         # PyMuPDF 페이지별 텍스트 추출
+│   ├── normalize.py      # 수치(부호·단위 포함) 및 텍스트 정규화
+│   ├── chunker.py        # 조항 단위 분할 + 길이 분할 베이스라인
+│   ├── retriever.py      # BM25 / 벡터 / RRF 하이브리드 검색
+│   ├── verifier.py       # 검색 보류 판단 + chunk_id·수치 검증 게이트
+│   ├── diff.py           # 구/신 조항 매칭 및 수치 변경점 추출
+│   └── main.py           # FastAPI 서버 (/health, /ask, /compare)
+├── eval/
+│   ├── sample_dataset.json  # 비식별 가상 약관 샘플 평가셋 (12개 질의)
+│   └── run_eval.py          # 3종 비교 실험 CLI
+├── tests/                # 오프라인 pytest 단위/API 테스트 (32건)
+├── docs/
+│   ├── superpowers/plans/   # 구현 계획서
+│   └── mediator-log.md      # 멀티 에이전트 중재·리뷰·판단 근거 로그
+├── requirements.txt
+└── requirements-dev.txt
 ```
 
 ## 시작하기
@@ -24,21 +42,56 @@ fin-rag/
 cd ~/Desktop/fin-rag
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-dev.txt
 
 cp .env.example .env
-# .env 파일에 OPENAI_API_KEY 입력
+# .env 파일에 OPENAI_API_KEY 입력 (테스트와 오프라인 실험은 API 키 불필요)
 ```
 
-## 실행
+## 실행 및 검증
 
-1. `data/` 폴더에 금융 약관 PDF 파일을 1개 이상 넣습니다.
-2. 파싱 테스트:
-   ```bash
-   python -m app.parser data/파일명.pdf
-   ```
-3. API 서버 실행:
-   ```bash
-   uvicorn app.main:app --reload
-   ```
-4. 브라우저에서 `http://127.0.0.1:8000/docs` 접속 후 `/ask` 테스트
+```bash
+# 1. 전체 오프라인 테스트 (API 키 불필요)
+pytest -v
+
+# 2. 3종 비교 실험 (오프라인 로컬 해시 임베딩)
+python -m eval.run_eval --dataset eval/sample_dataset.json
+
+# 3. OpenAI 실제 임베딩으로 비교 실험 (.env 필요)
+python -m eval.run_eval --dataset eval/sample_dataset.json --openai
+
+# 4. API 서버 실행 (http://127.0.0.1:8000/docs 에서 /ask, /compare 테스트)
+uvicorn app.main:app --reload
+```
+
+## 3종 비교 실험 결과 (샘플 평가셋 기준)
+
+> 아래 수치는 `eval/sample_dataset.json`(비식별 합성 약관, 질의 12개: 검색 6개 + 차단 6개, `top_k=3`, 로컬 해시 임베딩) 기준 실측값입니다. 실제 금융 약관 PDF 및 OpenAI 임베딩 기준 수치는 실제 PDF 확보 후 `eval/real_dataset.json`으로 별도 측정합니다.
+
+### ① 청킹: 길이 분할 vs 조항 분할 (BM25)
+
+| 방식 | 청크 수 | Recall@3 | MRR | n |
+|---|---:|---:|---:|---:|
+| 길이 분할 (80자/중첩 20) | 12 | 1.000 | 0.750 | 6 |
+| 조항 분할 | 14 | 1.000 | **0.833** | 6 |
+
+### ② 검색: BM25 vs 벡터 vs 하이브리드 (조항 분할)
+
+| 검색기 | Recall@3 | MRR | n |
+|---|---:|---:|---:|
+| BM25 | 1.000 | 0.833 | 6 |
+| 벡터 (로컬 해시 임베딩) | 1.000 | 0.833 | 6 |
+| 하이브리드 RRF (로컬 해시 임베딩) | 1.000 | 0.833 | 6 |
+
+### ③ 근거 검증 게이트 전·후
+
+| 설정 | 환각 차단율 | 정상 답변 오차단율 | 거절 F1 |
+|---|---:|---:|---:|
+| 검증 전 (게이트 없음) | 0.000 | 0.000 | 0.000 |
+| 검증 후 (검색 보류 + `chunk_id`·수치 검증) | **1.000** | **0.000** | **1.000** |
+
+## 알려진 제한사항 (v1)
+
+- **수치 검증 범위:** 답변의 수치(부호·단위 포함)가 *실제로 인용된 조항 원문*에 존재하는지만 확인합니다. 해당 수치가 같은 조건·주어에 대한 것인지는 보장하지 않습니다.
+- **문서 구조:** 복잡한 표·각주 구조 파싱과 `"제○조에 따른다"` 교차 참조 자동 추적은 v1 범위 밖입니다.
+- **실데이터 미검증:** 현재 `data/`에 실제 금융 약관 PDF가 없고 `.env`가 미설정 상태이므로, 실제 OpenAI API 호출 및 대규모 실문서 레이아웃 성능은 아직 측정하지 않았습니다.

@@ -1,14 +1,32 @@
 import os
+from pathlib import Path
+from typing import Callable
+
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
-from openai import OpenAI
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from app.parser import load_data_dir
+from app.chunker import Clause, split_into_clauses
+from app.diff import ClauseDiff, match_clauses
+from app.parser import extract_pages, load_data_dir
+from app.retriever import EmbedFn, HybridRetriever, make_openai_embed_fn
+from app.verifier import ABSTAIN_MESSAGE, VerificationResult, should_abstain, verify_grounded_answer
 
 load_dotenv()
 
-app = FastAPI(title="Fin-RAG Starter")
+app = FastAPI(title="Fin-RAG Revision Verifier")
+
+DATA_DIR = Path("data")
+TOP_K = 5
+
+
+class GeneratedAnswer(BaseModel):
+    answer: str
+    cited_chunk_ids: list[str] = Field(default_factory=list, description="근거로 사용한 컨텍스트의 chunk_id 목록")
+    found_in_doc: bool
+
+
+GenerateFn = Callable[[str, str], GeneratedAnswer]  # (context, question) -> GeneratedAnswer
 
 
 class AskRequest(BaseModel):
@@ -16,16 +34,82 @@ class AskRequest(BaseModel):
 
 
 class AskResponse(BaseModel):
-    answer: str = Field(..., description="질문에 대한 답변")
-    citations: list[str] = Field(default_factory=list, description="근거 출처 (예: 약관.pdf p.3)")
-    found_in_doc: bool = Field(..., description="문서에서 근거를 찾았는지 여부")
+    answer: str
+    citations: list[str] = Field(default_factory=list, description="서버가 chunk_id에서 변환한 근거 출처")
+    found_in_doc: bool
+    abstained: bool
+    verification: VerificationResult
+
+
+class CompareRequest(BaseModel):
+    old_pdf: str = Field(..., description="data/ 안의 구버전 PDF 파일명")
+    new_pdf: str = Field(..., description="data/ 안의 신버전 PDF 파일명")
+    question: str = Field(..., min_length=1)
+
+
+class CompareResponse(AskResponse):
+    diffs: list[ClauseDiff]
 
 
 SYSTEM_PROMPT = (
     "너는 금융 약관·공시 문서를 분석하는 AI 어시스턴트다. "
-    "반드시 제공된 문서 내용만 근거로 답하고, 근거 출처(파일명과 페이지)를 citations에 적어라. "
-    "문서에 없는 내용은 추측하지 말고 found_in_doc을 false로, answer에는 '문서에서 확인할 수 없습니다.'라고 답하라."
+    "반드시 제공된 조항 내용만 근거로 답하고, 근거로 쓴 조항의 chunk_id를 cited_chunk_ids에 그대로 적어라. "
+    "답변의 모든 수치는 인용한 조항 원문에 있는 그대로(단위 포함) 써라. "
+    "문서에 없는 내용은 추측하지 말고 found_in_doc을 false로 하라."
 )
+
+
+def _require_api_key() -> str:
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=500, detail="OPENAI_API_KEY가 설정되지 않았습니다.")
+    return api_key
+
+
+def get_embed_fn() -> EmbedFn:
+    # 키 검사는 실제 호출 시점까지 미룬다(경로 검증 400 등이 키 없이도 동작하도록).
+    def embed(texts: list[str]) -> list[list[float]]:
+        return make_openai_embed_fn(_require_api_key())(texts)
+    return embed
+
+
+def get_generate_fn() -> GenerateFn:
+    def generate(context: str, question: str) -> GeneratedAnswer:
+        from openai import OpenAI
+
+        client = OpenAI(api_key=_require_api_key())
+        completion = client.beta.chat.completions.parse(
+            model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": f"문서:\n{context}\n\n질문: {question}"},
+            ],
+            response_format=GeneratedAnswer,
+            temperature=0,
+        )
+        return completion.choices[0].message.parsed
+    return generate
+
+
+def _format_context(clauses: list[Clause]) -> str:
+    return "\n\n".join(f"[chunk_id: {c.chunk_id}] {c.clause_id} {c.title}\n{c.text}" for c in clauses)
+
+
+def _abstain_verification(reason: str) -> VerificationResult:
+    return VerificationResult(passed=False, abstained=True, resolved_citations=[],
+                              invalid_chunk_ids=[], unverified_numbers=[], reason=reason)
+
+
+def _gate(gen: GeneratedAnswer, available: dict[str, Clause]) -> dict:
+    """차단 게이트: 검증 실패 시 답변을 ABSTAIN_MESSAGE로 교체한다."""
+    if not gen.found_in_doc:
+        ver = _abstain_verification("생성 모델이 문서에서 근거를 찾지 못했습니다.")
+    else:
+        ver = verify_grounded_answer(gen.answer, gen.cited_chunk_ids, available)
+    if not ver.passed:
+        return {"answer": ABSTAIN_MESSAGE, "citations": [], "found_in_doc": False, "abstained": True, "verification": ver}
+    return {"answer": gen.answer, "citations": ver.resolved_citations, "found_in_doc": True,
+            "abstained": False, "verification": ver}
 
 
 @app.get("/health")
@@ -34,30 +118,46 @@ def health():
 
 
 @app.post("/ask", response_model=AskResponse)
-def ask(req: AskRequest):
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="OPENAI_API_KEY가 설정되지 않았습니다.")
-
-    pages = load_data_dir("data")
+def ask(req: AskRequest, embed_fn: EmbedFn = Depends(get_embed_fn),
+        generate_fn: GenerateFn = Depends(get_generate_fn)):
+    pages = load_data_dir(DATA_DIR)
     if not pages:
         raise HTTPException(status_code=400, detail="data/ 폴더에 PDF 파일을 먼저 넣어주세요.")
 
-    # shortcut: 1주차는 검색(RAG) 전 단계라 앞 5페이지만 컨텍스트로 넣음, 2주차에 Vector DB 검색으로 교체
-    context = "\n\n".join(
-        f"[{p['source']} p.{p['page']}]\n{p['text']}" for p in pages[:5]
-    )
+    results = HybridRetriever(split_into_clauses(pages), embed_fn=embed_fn).search(req.question, top_k=TOP_K)
+    abstain, reason = should_abstain(results)
+    if abstain:
+        return AskResponse(answer=ABSTAIN_MESSAGE, citations=[], found_in_doc=False, abstained=True,
+                           verification=_abstain_verification(reason))
 
-    client = OpenAI(api_key=api_key)
-    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    retrieved = [r.clause for r in results]
+    gen = generate_fn(_format_context(retrieved), req.question)
+    # 검증 대상은 이번에 검색·제공된 청크로 한정한다.
+    return AskResponse(**_gate(gen, {c.chunk_id: c for c in retrieved}))
 
-    completion = client.beta.chat.completions.parse(
-        model=model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"문서:\n{context}\n\n질문: {req.question}"},
-        ],
-        response_format=AskResponse,
-        temperature=0,
-    )
-    return completion.choices[0].message.parsed
+
+def _resolve_data_pdf(name: str) -> Path:
+    """data/ 내부의 기존 PDF만 허용한다(경로 이탈·심볼릭 링크 우회 차단)."""
+    base = DATA_DIR.resolve()
+    path = (base / name).resolve()
+    if path.parent != base or path.suffix.lower() != ".pdf" or not path.is_file():
+        raise HTTPException(status_code=400, detail=f"data/ 폴더에서 PDF를 찾을 수 없습니다: {name}")
+    return path
+
+
+@app.post("/compare", response_model=CompareResponse)
+def compare(req: CompareRequest, generate_fn: GenerateFn = Depends(get_generate_fn)):
+    old_path, new_path = _resolve_data_pdf(req.old_pdf), _resolve_data_pdf(req.new_pdf)
+    old_clauses = split_into_clauses(extract_pages(old_path), version="old")
+    new_clauses = split_into_clauses(extract_pages(new_path), version="new")
+    diffs = match_clauses(old_clauses, new_clauses)
+
+    changed = [d for d in diffs if d.status != "unchanged"]
+    if not changed:
+        return CompareResponse(answer=ABSTAIN_MESSAGE, citations=[], found_in_doc=False, abstained=True,
+                               verification=_abstain_verification("변경된 조항이 없습니다."), diffs=diffs)
+
+    context_clauses = [c for d in changed for c in (d.old_clause, d.new_clause) if c is not None]
+    gen = generate_fn(_format_context(context_clauses), req.question)
+    # 검색 점수 없이 diff의 구/신 청크 사전으로만 검증한다.
+    return CompareResponse(**_gate(gen, {c.chunk_id: c for c in context_clauses}), diffs=diffs)

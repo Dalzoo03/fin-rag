@@ -1,0 +1,174 @@
+"""청킹 독립적 3종 비교 실험 하네스.
+
+① 길이 분할 vs 조항 분할 (BM25 기준 Recall@k, MRR)
+② BM25 vs 벡터 vs 하이브리드 검색 (조항 분할 기준)
+③ 근거 검증 게이트 적용 전·후 (환각 차단율, 거절 F1)
+
+정답 근거는 chunk_id가 아니라 (source, page, must_contain)로 정의하므로,
+'제N조' ID가 없는 길이 분할 청크도 같은 기준으로 공정하게 채점된다.
+
+기본 임베딩은 API 키 없이 돌아가는 로컬 해시 임베딩(문자 bigram 해싱)이다.
+실제 의미 임베딩 결과는 --openai(OPENAI_API_KEY 필요)로 확인한다.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+
+from app.chunker import Clause, split_by_length, split_into_clauses
+from app.retriever import BM25Retriever, EmbedFn, HybridRetriever, VectorRetriever, make_openai_embed_fn
+from app.verifier import should_abstain, verify_grounded_answer
+
+
+def _is_hit(clause: Clause, ev: dict) -> bool:
+    return (clause.source == ev["source"] and clause.page_start <= ev["page"] <= clause.page_end
+            and ev["must_contain"] in clause.text)
+
+
+def evaluate_retrieval(queries: list[dict], retriever, top_k: int = 3) -> dict:
+    """근거가 있는 질의(should_abstain=False)만 대상으로 Recall@k와 MRR을 계산한다."""
+    targets = [q for q in queries if not q["should_abstain"] and q.get("expected_evidence")]
+    recall_sum = mrr_sum = 0.0
+    for q in targets:
+        results = retriever.search(q["question"], top_k=top_k)
+        evs = q["expected_evidence"]
+        found = sum(1 for ev in evs if any(_is_hit(r.clause, ev) for r in results))
+        recall_sum += found / len(evs)
+        first = next((rank for rank, r in enumerate(results, 1) if any(_is_hit(r.clause, ev) for ev in evs)), None)
+        mrr_sum += 1.0 / first if first else 0.0
+    n = len(targets) or 1
+    return {"recall_at_k": recall_sum / n, "mrr": mrr_sum / n, "n": len(targets)}
+
+
+def _f1(labels: list[bool], preds: list[bool]) -> float:
+    tp = sum(1 for y, p in zip(labels, preds) if y and p)
+    fp = sum(1 for y, p in zip(labels, preds) if not y and p)
+    fn = sum(1 for y, p in zip(labels, preds) if y and not p)
+    return 2 * tp / (2 * tp + fp + fn) if tp else 0.0
+
+
+def _abstain_metrics(queries: list[dict], preds: list[bool]) -> dict:
+    labels = [q["should_abstain"] for q in queries]
+    positives = [p for y, p in zip(labels, preds) if y]
+    negatives = [p for y, p in zip(labels, preds) if not y]
+    return {
+        "abstain_f1": _f1(labels, preds),
+        "hallucination_block_rate": sum(positives) / len(positives) if positives else 0.0,
+        "false_block_rate": sum(negatives) / len(negatives) if negatives else 0.0,
+    }
+
+
+def evaluate_verification(queries: list[dict], chunks_by_id: dict[str, Clause],
+                          retriever=None, top_k: int = 3) -> dict:
+    """후보 답변에 게이트를 적용했을 때의 차단 성능.
+
+    retriever를 주면 API(/ask)와 동일하게 검색 보류를 적용하고, 실제 top_k 검색 결과에 포함된
+    청크만 검증 대상(available_chunks)으로 넘긴다. retriever가 없으면 chunks_by_id 전체로 검증한다.
+
+    양성(positive) = 전달되면 안 되는 답변(should_abstain=True).
+    """
+    preds = []
+    for q in queries:
+        blocked, available = False, chunks_by_id
+        if retriever is not None:
+            results = retriever.search(q["question"], top_k=top_k)
+            blocked, _ = should_abstain(results)
+            available = {r.clause.chunk_id: r.clause for r in results}
+        if not blocked:
+            res = verify_grounded_answer(q["candidate_answer"], q["candidate_cited_chunk_ids"], available)
+            blocked = not res.passed
+        preds.append(blocked)
+    return _abstain_metrics(queries, preds)
+
+
+def make_local_embed_fn(dim: int = 256) -> EmbedFn:
+    """오프라인 재현용 해시 임베딩(문자 bigram). 의미 임베딩이 아니라 어휘 유사도 근사다."""
+    def embed(texts: list[str]) -> list[list[float]]:
+        out = []
+        for t in texts:
+            v = [0.0] * dim
+            s = "".join(t.split())
+            for i in range(len(s) - 1):
+                v[int(hashlib.md5(s[i:i + 2].encode()).hexdigest(), 16) % dim] += 1.0
+            norm = math.sqrt(sum(x * x for x in v)) or 1.0
+            out.append([x / norm for x in v])
+        return out
+    return embed
+
+
+def build_chunks(documents: list[dict], mode: str, chunk_size: int, overlap: int) -> list[Clause]:
+    chunks: list[Clause] = []
+    for doc in documents:
+        pages = [{"source": doc["source"], "page": p["page"], "text": p["text"]} for p in doc["pages"]]
+        if mode == "clause":
+            chunks += split_into_clauses(pages, version=doc["version"])
+        else:
+            chunks += split_by_length(pages, chunk_size=chunk_size, overlap=overlap, version=doc["version"])
+    return chunks
+
+
+def _table(header: list[str], rows: list[list]) -> str:
+    fmt = lambda v: f"{v:.3f}" if isinstance(v, float) else str(v)
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    lines += ["| " + " | ".join(fmt(v) for v in row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def run(dataset: dict, embed_fn: EmbedFn, embed_name: str, top_k: int, chunk_size: int, overlap: int) -> str:
+    docs, queries = dataset["documents"], dataset["queries"]
+    clause_chunks = build_chunks(docs, "clause", chunk_size, overlap)
+    length_chunks = build_chunks(docs, "length", chunk_size, overlap)
+
+    r1 = [
+        [f"길이 분할 ({chunk_size}자/중첩 {overlap})", len(length_chunks), *_rm(evaluate_retrieval(queries, BM25Retriever(length_chunks), top_k))],
+        ["조항 분할", len(clause_chunks), *_rm(evaluate_retrieval(queries, BM25Retriever(clause_chunks), top_k))],
+    ]
+    hybrid = HybridRetriever(clause_chunks, embed_fn)
+    r2 = [
+        ["BM25", *_rm(evaluate_retrieval(queries, BM25Retriever(clause_chunks), top_k))],
+        [f"벡터 ({embed_name})", *_rm(evaluate_retrieval(queries, VectorRetriever(clause_chunks, embed_fn), top_k))],
+        [f"하이브리드 RRF ({embed_name})", *_rm(evaluate_retrieval(queries, hybrid, top_k))],
+    ]
+    by_id = {c.chunk_id: c for c in clause_chunks}
+    before = _abstain_metrics(queries, [False] * len(queries))  # 게이트 없음: 후보 답변을 그대로 전달
+    after = evaluate_verification(queries, by_id, retriever=hybrid, top_k=top_k)
+    r3 = [[name, m["hallucination_block_rate"], m["false_block_rate"], m["abstain_f1"]]
+          for name, m in (("검증 전 (게이트 없음)", before), ("검증 후 (검색 보류 + chunk_id·수치 검증)", after))]
+
+    n_ret = r1[0][-1]
+    return "\n\n".join([
+        f"# Fin-RAG 3종 비교 실험\n\n질의 {len(queries)}개 (검색 평가 대상 {n_ret}개, 차단 대상 {sum(q['should_abstain'] for q in queries)}개), top_k={top_k}",
+        "## ① 청킹: 길이 분할 vs 조항 분할 (BM25)\n\n" + _table(["방식", "청크 수", f"Recall@{top_k}", "MRR", "n"], r1),
+        "## ② 검색: BM25 vs 벡터 vs 하이브리드 (조항 분할)\n\n" + _table(["검색기", f"Recall@{top_k}", "MRR", "n"], r2),
+        "## ③ 근거 검증 게이트 전·후\n\n" + _table(["설정", "환각 차단율", "정상 답변 오차단율", "거절 F1"], r3),
+    ])
+
+
+def _rm(m: dict) -> list:
+    return [m["recall_at_k"], m["mrr"], m["n"]]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Fin-RAG 3종 비교 실험")
+    ap.add_argument("--dataset", default="eval/sample_dataset.json")
+    ap.add_argument("--top-k", type=int, default=3)
+    ap.add_argument("--chunk-size", type=int, default=80)
+    ap.add_argument("--overlap", type=int, default=20)
+    ap.add_argument("--openai", action="store_true", help="OpenAI 임베딩 사용(OPENAI_API_KEY 필요)")
+    args = ap.parse_args()
+
+    dataset = json.loads(Path(args.dataset).read_text(encoding="utf-8"))
+    if args.openai:
+        key = os.getenv("OPENAI_API_KEY")
+        if not key:
+            raise SystemExit("--openai 사용 시 OPENAI_API_KEY가 필요합니다.")
+        embed_fn, name = make_openai_embed_fn(key), "OpenAI"
+    else:
+        embed_fn, name = make_local_embed_fn(), "로컬 해시 임베딩"
+    print(run(dataset, embed_fn, name, args.top_k, args.chunk_size, args.overlap))
+
+
+if __name__ == "__main__":
+    main()

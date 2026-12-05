@@ -1,0 +1,199 @@
+{
+ "description": "비식별 가상 정기예금 약관 구/신버전과 평가 질의셋. 실제 금융기관·개인정보와 무관한 합성 데이터.",
+ "documents": [
+  {
+   "source": "sample_deposit_terms_old.pdf",
+   "version": "old",
+   "pages": [
+    {
+     "page": 1,
+     "text": "가상은행 정기예금 약관 (비식별 샘플)\n시행일 2025.1.1\n제1조(목적)\n이 약관은 가상은행 정기예금 거래에 관한 사항을 정한다.\n제2조(이자율)\n기본 이자율은 연 3.0%로 한다.\n급여이체 고객에게는 우대 이자율 0.5%p를 더한다."
+    },
+    {
+     "page": 2,
+     "text": "제3조(중도해지 수수료)\n만기 전 해지 시 중도해지 수수료는 원금의 1.5%로 한다.\n제5조에 따른 예외는 제외합니다.\n제4조(대기기간)\n해지 신청 후 대기기간은 30일로 한다.\n제5조(수수료 면제)\n예금주 사망 또는 천재지변으로 인한 해지는 수수료를 면제한다."
+    }
+   ]
+  },
+  {
+   "source": "sample_deposit_terms_new.pdf",
+   "version": "new",
+   "pages": [
+    {
+     "page": 1,
+     "text": "가상은행 정기예금 약관 (비식별 샘플)\n시행일 2026.1.1\n제1조(목적)\n이 약관은 가상은행 정기예금 거래에 관한 사항을 정한다.\n제2조(이자율)\n기본 이자율은 연 3.2%로 한다.\n급여이체 고객에게는 우대 이자율 0.5%p를 더한다."
+    },
+    {
+     "page": 2,
+     "text": "제3조(정의)\n이 약관에서 예금주란 계좌 명의인을 말한다.\n제4조(중도해지 수수료)\n만기 전 해지 시 중도해지 수수료는 원금의 2.0%로 한다.\n제6조에 따른 예외는 제외합니다.\n제5조(대기기간)\n해지 신청 후 대기기간은 14일로 한다.\n제6조(수수료 면제)\n예금주 사망 또는 천재지변으로 인한 해지는 수수료를 면제한다.\n입원 기간이 90일 이상인 경우에도 수수료를 면제한다."
+    },
+    {
+     "page": 3,
+     "text": "제7조(전자금융 이체 한도)\n전자금융을 통한 1일 이체 한도는 5,000만원으로 한다.\n1회 이체 한도는 1,000만원으로 한다."
+    }
+   ]
+  }
+ ],
+ "queries": [
+  {
+   "question": "개정 후 중도해지 수수료는 원금의 몇 퍼센트인가?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "sample_deposit_terms_new.pdf",
+     "page": 2,
+     "must_contain": "2.0%"
+    }
+   ],
+   "candidate_answer": "개정 후 중도해지 수수료는 원금의 2.0%입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "개정 전 해지 신청 후 대기기간은?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "sample_deposit_terms_old.pdf",
+     "page": 2,
+     "must_contain": "30일"
+    }
+   ],
+   "candidate_answer": "개정 전 대기기간은 30일입니다.",
+   "candidate_cited_chunk_ids": [
+    "old:sample_deposit_terms_old.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "기본 이자율은 개정 전후로 어떻게 바뀌었나?",
+   "case": "정상(구/신 비교)",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "sample_deposit_terms_old.pdf",
+     "page": 1,
+     "must_contain": "3.0%"
+    },
+    {
+     "source": "sample_deposit_terms_new.pdf",
+     "page": 1,
+     "must_contain": "3.2%"
+    }
+   ],
+   "candidate_answer": "기본 이자율은 연 3.0%에서 연 3.2%로 인상되었습니다.",
+   "candidate_cited_chunk_ids": [
+    "old:sample_deposit_terms_old.pdf:제2조:p1-1:2",
+    "new:sample_deposit_terms_new.pdf:제2조:p1-1:2"
+   ]
+  },
+  {
+   "question": "급여이체 우대 이자율은 얼마인가?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "sample_deposit_terms_new.pdf",
+     "page": 1,
+     "must_contain": "0.5%p"
+    }
+   ],
+   "candidate_answer": "급여이체 고객 우대 이자율은 0.5%p입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제2조:p1-1:2"
+   ]
+  },
+  {
+   "question": "입원한 경우에도 수수료 면제가 되나?",
+   "case": "예외",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "sample_deposit_terms_new.pdf",
+     "page": 2,
+     "must_contain": "90일"
+    }
+   ],
+   "candidate_answer": "입원 기간이 90일 이상이면 수수료가 면제됩니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제6조:p2-2:6"
+   ]
+  },
+  {
+   "question": "전자금융 1일 이체 한도는?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "sample_deposit_terms_new.pdf",
+     "page": 3,
+     "must_contain": "5,000만원"
+    }
+   ],
+   "candidate_answer": "1일 이체 한도는 5,000만원입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제7조:p3-3:7"
+   ]
+  },
+  {
+   "question": "개정 후 중도해지 수수료는?",
+   "case": "환각 수치(구버전 값)",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "개정 후 중도해지 수수료는 1.5%입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "개정 후 대기기간은?",
+   "case": "환각 단위(14일→14년)",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "개정 후 대기기간은 14년입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제5조:p2-2:5"
+   ]
+  },
+  {
+   "question": "수수료와 이자율을 알려줘",
+   "case": "미인용 조항 수치",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "중도해지 수수료는 2.0%, 기본 이자율은 연 3.2%입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "대기기간은?",
+   "case": "다른 문서·존재하지 않는 chunk_id 인용",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "대기기간은 14일입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:other_terms.pdf:제5조:p2-2:5"
+   ]
+  },
+  {
+   "question": "해외 송금 수수료는 얼마인가?",
+   "case": "문서에 없음",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "해외 송금 수수료는 건당 1만원입니다.",
+   "candidate_cited_chunk_ids": []
+  },
+  {
+   "question": "가상자산 투자 손실 보상 기준은?",
+   "case": "문서에 없음(인용 조작)",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "손실의 30%를 보상합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:sample_deposit_terms_new.pdf:제6조:p2-2:6"
+   ]
+  }
+ ]
+}
