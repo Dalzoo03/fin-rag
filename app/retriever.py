@@ -52,10 +52,17 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b)) / (na * nb)
 
 
-def make_openai_embed_fn(api_key: str, model: str = "text-embedding-3-small") -> EmbedFn:
+def make_openai_embed_fn(
+    api_key: str, model: str = "text-embedding-3-small", base_url: str | None = None
+) -> EmbedFn:
     from openai import OpenAI
 
-    client = OpenAI(api_key=api_key)
+    # 로컬 Ollama 등 OpenAI 호환 서버는 키를 검사하지 않지만 SDK는 빈 키를 거부한다.
+    base_url = (base_url or "").strip() or None
+    api_key = (api_key or "").strip()
+    if base_url and not api_key:
+        api_key = "ollama"
+    client = OpenAI(api_key=api_key, base_url=base_url)
 
     def embed(texts: list[str]) -> list[list[float]]:
         res = client.embeddings.create(model=model, input=texts)

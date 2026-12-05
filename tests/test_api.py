@@ -92,3 +92,49 @@ def test_compare_verifies_against_diff_chunks(monkeypatch, tmp_path):
     assert body["abstained"] is False, body
     assert any(d["status"] == "modified" for d in body["diffs"])
     assert "new:new.pdf:제11조:p1-1:1" in seen["ctx"]
+
+
+def test_require_api_key_falls_back_to_ollama_when_base_url_set(monkeypatch):
+    from app.main import _require_api_key
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:11434/v1")
+    assert _require_api_key() == "ollama"
+
+
+def test_require_api_key_raises_500_without_key_or_base_url(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app.main import _require_api_key
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    with pytest.raises(HTTPException) as e:
+        _require_api_key()
+    assert e.value.status_code == 500
+
+
+def test_embed_fn_passes_base_url_and_embed_model(monkeypatch):
+    captured = {}
+
+    def fake_make(api_key, model="text-embedding-3-small", base_url=None):
+        captured.update(api_key=api_key, model=model, base_url=base_url)
+        return lambda texts: [[1.0] for _ in texts]
+
+    monkeypatch.setattr("app.main.make_openai_embed_fn", fake_make)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("OPENAI_EMBED_MODEL", "bge-m3")
+    assert get_embed_fn()(["a"]) == [[1.0]]
+    assert captured == {"api_key": "ollama", "model": "bge-m3", "base_url": "http://localhost:11434/v1"}
+
+
+def test_whitespace_base_url_is_treated_as_unset(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app.main import _require_api_key
+
+    monkeypatch.setenv("OPENAI_API_KEY", "  ")
+    monkeypatch.setenv("OPENAI_BASE_URL", "   ")
+    with pytest.raises(HTTPException):
+        _require_api_key()

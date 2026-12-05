@@ -8,7 +8,8 @@
 '제N조' ID가 없는 길이 분할 청크도 같은 기준으로 공정하게 채점된다.
 
 기본 임베딩은 API 키 없이 돌아가는 로컬 해시 임베딩(문자 bigram 해싱)이다.
-실제 의미 임베딩 결과는 --openai(OPENAI_API_KEY 필요)로 확인한다.
+실제 의미 임베딩 결과는 --openai로 확인한다. OPENAI_API_KEY(OpenAI) 또는
+OPENAI_BASE_URL(로컬 Ollama 등 OpenAI 호환 서버, 키 불필요) 중 하나가 필요하며 .env도 읽는다.
 """
 import argparse
 import hashlib
@@ -16,6 +17,8 @@ import json
 import math
 import os
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 from app.chunker import Clause, split_by_length, split_into_clauses
 from app.retriever import BM25Retriever, EmbedFn, HybridRetriever, VectorRetriever, make_openai_embed_fn
@@ -150,21 +153,32 @@ def _rm(m: dict) -> list:
     return [m["recall_at_k"], m["mrr"], m["n"]]
 
 
+def _env(name: str) -> str | None:
+    return (os.getenv(name) or "").strip() or None
+
+
+def openai_embed_from_env(dotenv_path: str | Path | None = None) -> tuple[EmbedFn, str]:
+    """.env와 환경변수에서 OpenAI 호환 임베딩 설정을 읽는다(이미 설정된 환경변수 우선)."""
+    load_dotenv(dotenv_path)
+    key, base_url = _env("OPENAI_API_KEY"), _env("OPENAI_BASE_URL")
+    if not key and not base_url:
+        raise SystemExit("--openai 사용 시 OPENAI_API_KEY 또는 OPENAI_BASE_URL이 필요합니다.")
+    model = _env("OPENAI_EMBED_MODEL") or "text-embedding-3-small"
+    return make_openai_embed_fn(key or "", model=model, base_url=base_url), f"OpenAI 호환({model})"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Fin-RAG 3종 비교 실험")
     ap.add_argument("--dataset", default="eval/sample_dataset.json")
     ap.add_argument("--top-k", type=int, default=3)
     ap.add_argument("--chunk-size", type=int, default=80)
     ap.add_argument("--overlap", type=int, default=20)
-    ap.add_argument("--openai", action="store_true", help="OpenAI 임베딩 사용(OPENAI_API_KEY 필요)")
+    ap.add_argument("--openai", action="store_true", help="OpenAI 호환 임베딩 사용(OPENAI_API_KEY 또는 OPENAI_BASE_URL 필요)")
     args = ap.parse_args()
 
     dataset = json.loads(Path(args.dataset).read_text(encoding="utf-8"))
     if args.openai:
-        key = os.getenv("OPENAI_API_KEY")
-        if not key:
-            raise SystemExit("--openai 사용 시 OPENAI_API_KEY가 필요합니다.")
-        embed_fn, name = make_openai_embed_fn(key), "OpenAI"
+        embed_fn, name = openai_embed_from_env()
     else:
         embed_fn, name = make_local_embed_fn(), "로컬 해시 임베딩"
     print(run(dataset, embed_fn, name, args.top_k, args.chunk_size, args.overlap))

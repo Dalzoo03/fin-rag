@@ -38,3 +38,37 @@ def test_verification_only_accepts_chunks_retrieved_in_top_k():
                 "candidate_answer": "이자율은 3.0%입니다.", "candidate_cited_chunk_ids": [ids["제2조"]]}]
     m = evaluate_verification(queries, by_id, retriever=BM25Retriever(clauses), top_k=1)
     assert m["hallucination_block_rate"] == 1.0
+
+
+def _capture_make(monkeypatch):
+    captured = {}
+
+    def fake_make(api_key, model="text-embedding-3-small", base_url=None):
+        captured.update(api_key=api_key, model=model, base_url=base_url)
+        return lambda texts: [[1.0] for _ in texts]
+
+    monkeypatch.setattr("eval.run_eval.make_openai_embed_fn", fake_make)
+    for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_EMBED_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    return captured
+
+
+def test_openai_embed_from_env_reads_dotenv_file(monkeypatch, tmp_path):
+    from eval.run_eval import openai_embed_from_env
+
+    captured = _capture_make(monkeypatch)
+    env = tmp_path / ".env"
+    env.write_text("OPENAI_BASE_URL=http://localhost:11434/v1\nOPENAI_EMBED_MODEL=bge-m3\n", encoding="utf-8")
+    _, name = openai_embed_from_env(env)
+    assert captured == {"api_key": "", "model": "bge-m3", "base_url": "http://localhost:11434/v1"}
+    assert "bge-m3" in name
+
+
+def test_openai_embed_from_env_requires_key_or_base_url(monkeypatch, tmp_path):
+    import pytest
+    from eval.run_eval import openai_embed_from_env
+
+    _capture_make(monkeypatch)
+    monkeypatch.setenv("OPENAI_BASE_URL", "   ")
+    with pytest.raises(SystemExit):
+        openai_embed_from_env(tmp_path / "missing.env")

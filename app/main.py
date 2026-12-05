@@ -59,8 +59,15 @@ SYSTEM_PROMPT = (
 )
 
 
+def _env(name: str) -> str | None:
+    # 공백뿐인 값('   ')은 미설정으로 본다.
+    return (os.getenv(name) or "").strip() or None
+
+
 def _require_api_key() -> str:
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = _env("OPENAI_API_KEY")
+    if not api_key and _env("OPENAI_BASE_URL"):
+        return "ollama"  # 로컬 OpenAI 호환 서버(Ollama)는 키가 필요 없다.
     if not api_key:
         raise HTTPException(status_code=500, detail="OPENAI_API_KEY가 설정되지 않았습니다.")
     return api_key
@@ -69,7 +76,11 @@ def _require_api_key() -> str:
 def get_embed_fn() -> EmbedFn:
     # 키 검사는 실제 호출 시점까지 미룬다(경로 검증 400 등이 키 없이도 동작하도록).
     def embed(texts: list[str]) -> list[list[float]]:
-        return make_openai_embed_fn(_require_api_key())(texts)
+        return make_openai_embed_fn(
+            _require_api_key(),
+            model=_env("OPENAI_EMBED_MODEL") or "text-embedding-3-small",
+            base_url=_env("OPENAI_BASE_URL"),
+        )(texts)
     return embed
 
 
@@ -77,7 +88,7 @@ def get_generate_fn() -> GenerateFn:
     def generate(context: str, question: str) -> GeneratedAnswer:
         from openai import OpenAI
 
-        client = OpenAI(api_key=_require_api_key())
+        client = OpenAI(api_key=_require_api_key(), base_url=_env("OPENAI_BASE_URL"))
         completion = client.beta.chat.completions.parse(
             model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
             messages=[

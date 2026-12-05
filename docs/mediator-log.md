@@ -86,3 +86,71 @@
 ### 판단 근거
 - `CONTRIBUTING.md` 규칙("최종 병합은 사용자가 수행한다", "푸시와 PR 생성은 사용자 요청이 있을 때 수행한다")을 준수해 `main` 머지 및 원격 push는 실행하지 않고 `feat/revision-verifier` 브랜치를 깨끗한 상태로 마무리.
 - `data/`에 실제 구/신 PDF가 없고 `.env`가 미설정이므로, 실제 PDF·OpenAI API 실측 수치는 추정하거나 꾸며내지 않고 미검증 상태로 명시.
+
+---
+
+## 2026-12-05 17:29 — 중재자 상태 재확인 및 다음 작업(Task 7: Ollama 로컬 연동) 선정
+
+### 현재 상태 확인 (직접 검증)
+- **브랜치/커밋:** `main` (`6654e63`, clean working tree, `origin/main` 대비 ahead 1). v1(Task 0~6 + Codex 1·2차 리뷰 Blocker 6건) 완료 및 squash merge 완료.
+- **기존 에이전트:** Claude(`c3d5345e...`), Codex(`373863cc...`) 모두 `done` 상태. 진행 중인 미완료 작업 없음.
+- **로컬 환경:** Ollama 설치됨(`qwen2.5:3b`, `qwen3.8:27b`), `.env` 미존재, `data/` 내 실제 PDF 없음.
+
+### 다음 작업 선정: Task 7 — 로컬 Ollama(`OPENAI_BASE_URL`) 연동
+- **선택 근거:** OpenAI 유료 API 키 없이도 로컬 Ollama로 `/ask`, `/compare`, `eval/run_eval.py`를 실측할 수 있어야 실제 금융 약관 PDF 평가 및 향후 v2(`qwen2.5:3b` LoRA 파인튜닝) 비교 실험으로 이어질 수 있음.
+- **고려한 대안과 포기 이유:**
+  - *대안 1:* Ollama 전용 SDK(`ollama` 패키지) 추가 → 새 의존성 증가 및 OpenAI 코드와 이중화 발생. Ollama가 OpenAI 호환 `/v1` 엔드포인트를 기본 제공하므로 기존 `openai` SDK에 `base_url`만 추가하는 것이 최소 변경(Ponytail 원칙).
+  - *대안 2:* 바로 파인튜닝부터 착수 → 로컬 모델 추론/평가 파이프라인이 연결되지 않으면 파인튜닝 전·후 동일 조건 비교가 불가능하므로 연동이 선행되어야 함.
+- **담당 및 설정:** Claude worker (`--model claude-opus-5-5 --effort low`, `feat/ollama-support` 브랜치). 완료 후 커밋 SHA 고정 → Codex 독립 검증.
+
+---
+
+## 2026-12-05 17:30 — Task 7 Claude 구현 완료 (`450fe48`) → Codex 독립 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_51270871cff6`)
+- **브랜치/커밋:** `feat/ollama-support` / `450fe48`
+- **변경 내용:** `app/retriever.py`, `app/main.py`, `eval/run_eval.py`, `.env.example`, `README.md`, `tests/test_retriever.py`, `tests/test_api.py`
+- **Claude 보고 검증 결과:** 오프라인 `pytest` 36 passed (기존 32 + 신규 4). 실제 로컬 Ollama 서버 연동 테스트는 미실행.
+- **다음 액션:** 커밋 `450fe48` 고정 후 Codex 독립 검증 워커 실행 (`run_b29563d7b26f`).
+
+---
+
+## 2026-12-05 17:31 — Task 7 Codex 독립 검증 완료 → Claude Blocker 수정 지시
+
+- **담당:** Codex (`task_abd21d45f9e1`, `ctx_f362800a9b88`)
+- **검증 대상:** `feat/ollama-support` / `450fe48`
+- **직접 검증 결과:**
+  - `.venv/bin/pytest -v`: **36 passed, 7 warnings**
+  - **실제 Ollama 0.34.0 + `qwen2.5:3b` 실측 성공:** `get_generate_fn`의 `beta.chat.completions.parse` 구조화 출력 정상 동작 확인 (`answer=3%`, `cited_chunk_ids=[x]`, `found_in_doc=True`).
+  - **미검증:** `bge-m3` 미설치로 실제 로컬 임베딩 호출은 아직 미실행.
+- **발견된 Blocker:**
+  - `eval/run_eval.py:163-169`에 `load_dotenv()` 누락 → API(`app/main.py`)와 달리 `.env` 설정을 읽지 못해 평가·API 경로 불일치.
+- **참고 항목:** 공백 `OPENAI_BASE_URL="   "` 미정규화, `eval` CLI 회귀 테스트 부재, 문서 예시 모델(`qwen2.5:7b` → 로컬 설치본 `qwen2.5:3b`).
+- **중재자 판단:** Blocker 1건(API-평가 `.env` 경로 일치) + 공백 정규화/회귀 테스트/문서 모델 정리를 묶어 기존 Claude 워커(`dispatch:ctx_56a3cb75d180`, `claude-opus-5-5`, `effort: low`)에 수정 지시.
+
+---
+
+## 2026-12-05 17:31 — Task 7 Claude Blocker 수정 완료 (`e8918f4`) → Codex 재검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_57390f6b9a6f`)
+- **브랜치/커밋:** `feat/ollama-support` / `e8918f4`
+- **변경 내용:** `eval/run_eval.py`에 `load_dotenv()` + `openai_embed_from_env()` 추가, 3개 모듈 공백 환경변수 정규화, 문서 예시 모델 `qwen2.5:3b` 반영, 회귀 테스트 4건 추가.
+- **Claude 보고 검증 결과:** `pytest -v` 40 passed.
+- **다음 액션:** 커밋 `e8918f4`를 기존 Codex 워커(`dispatch:ctx_f362800a9b88`)로 재검증 전달.
+
+---
+
+## 2026-12-05 17:32 — Task 7 Codex 재검증 통과 (`e8918f4`) — Task 7 완료
+
+- **담당:** Codex (`task_86a2e64c0b75`, `ctx_75617f93af6d`)
+- **검증 대상:** `feat/ollama-support` / `e8918f4` (`450fe48..e8918f4`)
+- **직접 검증 결과:**
+  - `.venv/bin/pytest -v`: **40 passed, 7 warnings**
+  - 기존 Blocker(`eval/run_eval.py` `.env` 누락) 해소 확인, API(`app/main.py`)와 `eval/run_eval.py`의 `BASE_URL`·`API_KEY`·`EMBED_MODEL` 정규화 및 SDK 인자 일치 확인.
+  - **잔여 Blocker:** 없음.
+  - **참고 항목:** `make_openai_embed_fn` 직접 호출 시 공백 `model` 인자 미정규화(API·eval 경로에는 영향 없음), `OPENAI_MODEL` 공백 정규화는 범위 밖.
+- **중재자 판단:** Task 7 완료 확정 (`feat/ollama-support` 유지, 사용자 명시 요청 전까지 `main` 머지·push 보류).
+- **다음 결정 필요 (사용자 확인):**
+  1. `feat/ollama-support`를 `main`에 머지할지 여부
+  2. 로컬 임베딩 모델(`ollama pull bge-m3`, ~1.2GB) 설치 및 공개 금융 표준약관 구/신 PDF 1쌍 확보 → 로컬 실측 평가 진행 여부
+  3. 이어서 v2(`qwen2.5:3b` `mlx-lm` LoRA 파인튜닝) 착수 여부

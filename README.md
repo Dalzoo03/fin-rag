@@ -48,6 +48,15 @@ cp .env.example .env
 # .env 파일에 OPENAI_API_KEY 입력 (테스트와 오프라인 실험은 API 키 불필요)
 ```
 
+유료 API 키 없이 로컬 Ollama로 실행하려면 `.env`에 OpenAI 호환 주소를 지정한다(`OPENAI_API_KEY` 생략 가능):
+
+```bash
+ollama pull qwen2.5:3b && ollama pull bge-m3
+OPENAI_BASE_URL=http://localhost:11434/v1
+OPENAI_MODEL=qwen2.5:3b
+OPENAI_EMBED_MODEL=bge-m3
+```
+
 ## 실행 및 검증
 
 ```bash

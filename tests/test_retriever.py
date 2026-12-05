@@ -38,3 +38,36 @@ def test_tokenize_keeps_clause_ids_and_normalizes_numbers():
     assert "제12조" in toks and "1000원" in toks and "1.5%" in toks
     assert "12" not in toks and "제" not in toks and "조" not in toks
     assert tokenize("제 12 조")[0] == "제12조"
+
+
+def test_make_openai_embed_fn_uses_base_url_and_ollama_default_key(monkeypatch):
+    import openai
+    from app.retriever import make_openai_embed_fn
+
+    captured = {}
+
+    class FakeOpenAI:
+        def __init__(self, api_key=None, base_url=None):
+            captured.update(api_key=api_key, base_url=base_url)
+
+    monkeypatch.setattr(openai, "OpenAI", FakeOpenAI)
+    make_openai_embed_fn("", model="bge-m3", base_url="http://localhost:11434/v1")
+    assert captured == {"api_key": "ollama", "base_url": "http://localhost:11434/v1"}
+
+    make_openai_embed_fn("sk-real")
+    assert captured == {"api_key": "sk-real", "base_url": None}
+
+
+def test_make_openai_embed_fn_treats_whitespace_base_url_as_unset(monkeypatch):
+    import openai
+    from app.retriever import make_openai_embed_fn
+
+    captured = {}
+
+    class FakeOpenAI:
+        def __init__(self, api_key=None, base_url=None):
+            captured.update(api_key=api_key, base_url=base_url)
+
+    monkeypatch.setattr(openai, "OpenAI", FakeOpenAI)
+    make_openai_embed_fn(" sk-real ", base_url="   ")
+    assert captured == {"api_key": "sk-real", "base_url": None}
