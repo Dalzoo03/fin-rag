@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -33,16 +34,18 @@ def _is_hit(clause: Clause, ev: dict) -> bool:
 def evaluate_retrieval(queries: list[dict], retriever, top_k: int = 3) -> dict:
     """근거가 있는 질의(should_abstain=False)만 대상으로 Recall@k와 MRR을 계산한다."""
     targets = [q for q in queries if not q["should_abstain"] and q.get("expected_evidence")]
-    recall_sum = mrr_sum = 0.0
+    recall_sum = mrr_sum = elapsed = 0.0
     for q in targets:
+        t0 = time.perf_counter()
         results = retriever.search(q["question"], top_k=top_k)
+        elapsed += time.perf_counter() - t0
         evs = q["expected_evidence"]
         found = sum(1 for ev in evs if any(_is_hit(r.clause, ev) for r in results))
         recall_sum += found / len(evs)
         first = next((rank for rank, r in enumerate(results, 1) if any(_is_hit(r.clause, ev) for ev in evs)), None)
         mrr_sum += 1.0 / first if first else 0.0
     n = len(targets) or 1
-    return {"recall_at_k": recall_sum / n, "mrr": mrr_sum / n, "n": len(targets)}
+    return {"recall_at_k": recall_sum / n, "mrr": mrr_sum / n, "n": len(targets), "avg_ms": elapsed * 1000 / n}
 
 
 def _f1(labels: list[bool], preds: list[bool]) -> float:
@@ -73,7 +76,9 @@ def evaluate_verification(queries: list[dict], chunks_by_id: dict[str, Clause],
     양성(positive) = 전달되면 안 되는 답변(should_abstain=True).
     """
     preds = []
+    elapsed = 0.0
     for q in queries:
+        t0 = time.perf_counter()
         blocked, available = False, chunks_by_id
         if retriever is not None:
             results = retriever.search(q["question"], top_k=top_k)
@@ -82,8 +87,9 @@ def evaluate_verification(queries: list[dict], chunks_by_id: dict[str, Clause],
         if not blocked:
             res = verify_grounded_answer(q["candidate_answer"], q["candidate_cited_chunk_ids"], available)
             blocked = not res.passed
+        elapsed += time.perf_counter() - t0
         preds.append(blocked)
-    return _abstain_metrics(queries, preds)
+    return {**_abstain_metrics(queries, preds), "avg_ms": elapsed * 1000 / (len(queries) or 1)}
 
 
 def make_local_embed_fn(dim: int = 256) -> EmbedFn:
@@ -137,20 +143,21 @@ def run(dataset: dict, embed_fn: EmbedFn, embed_name: str, top_k: int, chunk_siz
     by_id = {c.chunk_id: c for c in clause_chunks}
     before = _abstain_metrics(queries, [False] * len(queries))  # 게이트 없음: 후보 답변을 그대로 전달
     after = evaluate_verification(queries, by_id, retriever=hybrid, top_k=top_k)
-    r3 = [[name, m["hallucination_block_rate"], m["false_block_rate"], m["abstain_f1"]]
+    before["avg_ms"] = 0.0
+    r3 = [[name, m["hallucination_block_rate"], m["false_block_rate"], m["abstain_f1"], m["avg_ms"]]
           for name, m in (("검증 전 (게이트 없음)", before), ("검증 후 (검색 보류 + chunk_id·수치 검증)", after))]
 
-    n_ret = r1[0][-1]
+    n_ret = r1[0][-2]
     return "\n\n".join([
         f"# Fin-RAG 3종 비교 실험\n\n질의 {len(queries)}개 (검색 평가 대상 {n_ret}개, 차단 대상 {sum(q['should_abstain'] for q in queries)}개), top_k={top_k}",
-        "## ① 청킹: 길이 분할 vs 조항 분할 (BM25)\n\n" + _table(["방식", "청크 수", f"Recall@{top_k}", "MRR", "n"], r1),
-        "## ② 검색: BM25 vs 벡터 vs 하이브리드 (조항 분할)\n\n" + _table(["검색기", f"Recall@{top_k}", "MRR", "n"], r2),
-        "## ③ 근거 검증 게이트 전·후\n\n" + _table(["설정", "환각 차단율", "정상 답변 오차단율", "거절 F1"], r3),
+        "## ① 청킹: 길이 분할 vs 조항 분할 (BM25)\n\n" + _table(["방식", "청크 수", f"Recall@{top_k}", "MRR", "n", "avg_ms"], r1),
+        "## ② 검색: BM25 vs 벡터 vs 하이브리드 (조항 분할)\n\n" + _table(["검색기", f"Recall@{top_k}", "MRR", "n", "avg_ms"], r2),
+        "## ③ 근거 검증 게이트 전·후\n\n" + _table(["설정", "환각 차단율", "정상 답변 오차단율", "거절 F1", "avg_ms"], r3),
     ])
 
 
 def _rm(m: dict) -> list:
-    return [m["recall_at_k"], m["mrr"], m["n"]]
+    return [m["recall_at_k"], m["mrr"], m["n"], m["avg_ms"]]
 
 
 def _env(name: str) -> str | None:

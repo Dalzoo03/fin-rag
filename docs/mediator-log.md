@@ -154,3 +154,43 @@
   1. `feat/ollama-support`를 `main`에 머지할지 여부
   2. 로컬 임베딩 모델(`ollama pull bge-m3`, ~1.2GB) 설치 및 공개 금융 표준약관 구/신 PDF 1쌍 확보 → 로컬 실측 평가 진행 여부
   3. 이어서 v2(`qwen2.5:3b` `mlx-lm` LoRA 파인튜닝) 착수 여부
+
+---
+
+## 2026-12-05 17:34 — `feat/ollama-support` `main` 머지 (`bc66d01`) & Task 8 시작
+
+### 완료 내역
+- `feat/ollama-support` → `main` squash merge (`bc66d01`), `.venv/bin/pytest -q` **40 passed**.
+- `ollama pull bge-m3` 백그라운드 다운로드 시작 (`1.2GB`).
+
+### 다음 작업 선정: Task 8 — 평가 하네스 지연시간 측정 추가 및 30문항 확장 평가셋 구축
+- **선택 근거:** `bge-m3` 다운로드가 끝나는 즉시 실제 로컬 임베딩으로 **정확도(Recall@3, MRR, F1) + 지연시간(ms)**을 함께 실측할 수 있어야 함. 기존 12문항 `sample_dataset.json`은 회귀 기준선으로 보존하고, 30문항(정상/예외·단서/미존재/개정비교) 확장 평가셋을 별도 추가.
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `feat/eval-latency-and-expanded-set` 브랜치) → 완료 후 Codex 독립 검증 → `bge-m3` 실측 실행.
+
+---
+
+## 2026-12-05 17:39 — Task 8 Claude 완료 (`64468e0`) + `bge-m3` 30문항 실측 → Codex 독립 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_8aaf15ffcaa3`)
+- **브랜치/커밋:** `feat/eval-latency-and-expanded-set` / `64468e0`
+- **변경 내용:** `eval/run_eval.py`(`avg_ms` 추가), `eval/extended_dataset.json`(30문항), `tests/test_eval.py`(42 passed)
+- **실제 로컬 `bge-m3` 30문항 실측 결과 (`OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_EMBED_MODEL=bge-m3`, API 비용 0원):**
+  - ① 청킹 (BM25, n=18): 길이 분할 Recall@3 `0.944` (MRR `0.713`, `0.028ms`) → 조항 분할 Recall@3 **`1.000`** (MRR `0.685`, `0.029ms`)
+  - ② 검색 (조항 분할, n=18): BM25 MRR `0.685` (`0.143ms`) → 벡터(`bge-m3`) MRR **`0.861`** (`37.818ms`), 하이브리드 RRF MRR `0.741` (`39.084ms`)
+  - ③ 근거 검증 게이트: 환각 차단율 `0.000 → 1.000`, 정상 오차단율 `0.000`, 거절 F1 `0.000 → 1.000` (`36.422ms`)
+- **다음 액션:** Codex 독립 검증 워커(`task_3cd19a2b2c63`) 결과 대기.
+
+---
+
+## 2026-12-05 17:40 — Task 8 Codex 독립 검증 통과 (`64468e0`) — Task 8 완료
+
+- **담당:** Codex (`task_3cd19a2b2c63`, `ctx_8f43968be6e8`)
+- **검증 대상:** `feat/eval-latency-and-expanded-set` / `64468e0`
+- **직접 검증 결과:**
+  - `.venv/bin/pytest -v`: **42 passed, 7 warnings**
+  - `eval/sample_dataset.json` 미수정(main과 동일 blob) 및 `eval/extended_dataset.json` 30문항(10/8/6/6)·`must_contain` 원문 존재 확인.
+  - `perf_counter` 목 주입 시 `avg_ms=500.0` 및 빈 입력 `0.0` 정상 동작 확인.
+  - 로컬 `bge-m3` 30문항 독립 실행: 벡터 Recall `1.000`, MRR `0.861` (`36.784 ms`), 하이브리드 Recall `1.000`, MRR `0.741` (`32.632 ms`), 검증 게이트 차단율 `1.000`, 오차단율 `0.000`, F1 `1.000` (`37.837 ms`).
+  - **Blocker:** 없음.
+  - **참고 항목:** 게이트 없음 `0.000ms`는 고정값이며, 검증 `avg_ms`에는 검색 시간이 포함됨(순수 검증 오버헤드와 구분 필요).
+- **중재자 판단:** Task 8 완료 확정 (`feat/eval-latency-and-expanded-set` 유지, 사용자 명시 요청 전까지 `main` 머지·push 보류).

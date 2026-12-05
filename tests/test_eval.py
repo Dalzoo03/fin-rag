@@ -72,3 +72,34 @@ def test_openai_embed_from_env_requires_key_or_base_url(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_BASE_URL", "   ")
     with pytest.raises(SystemExit):
         openai_embed_from_env(tmp_path / "missing.env")
+
+
+def test_evaluate_functions_return_non_negative_avg_ms():
+    clauses = split_into_clauses([{"source": "a.pdf", "page": 1, "text": "제1조(수수료)\n수수료는 1.5%이다."}])
+    queries = [{"question": "수수료", "should_abstain": False,
+                "expected_evidence": [{"source": "a.pdf", "page": 1, "must_contain": "1.5%"}],
+                "candidate_answer": "1.5%입니다.", "candidate_cited_chunk_ids": [clauses[0].chunk_id]}]
+    r = evaluate_retrieval(queries, BM25Retriever(clauses), top_k=1)
+    v = evaluate_verification(queries, {c.chunk_id: c for c in clauses})
+    assert r["avg_ms"] >= 0 and v["avg_ms"] >= 0
+    assert {"recall_at_k", "mrr", "n"} <= r.keys()
+    assert {"hallucination_block_rate", "false_block_rate", "abstain_f1"} <= v.keys()
+
+
+def test_extended_dataset_schema_and_integrity():
+    import json
+    from collections import Counter
+    from pathlib import Path
+
+    data = json.loads((Path(__file__).parent.parent / "eval" / "extended_dataset.json").read_text(encoding="utf-8"))
+    docs = {(d["source"], p["page"]): p["text"] for d in data["documents"] for p in d["pages"]}
+    assert {d["version"] for d in data["documents"]} == {"old", "new"}
+    queries = data["queries"]
+    assert len(queries) == 30
+    assert Counter(q["case"] for q in queries) == {"정상": 10, "예외/단서": 8, "문서 미존재": 6, "개정 비교/환각": 6}
+    for q in queries:
+        assert {"question", "case", "should_abstain", "expected_evidence",
+                "candidate_answer", "candidate_cited_chunk_ids"} <= q.keys()
+        assert q["should_abstain"] or q["expected_evidence"]
+        for ev in q["expected_evidence"]:
+            assert ev["must_contain"] in docs[(ev["source"], ev["page"])], ev

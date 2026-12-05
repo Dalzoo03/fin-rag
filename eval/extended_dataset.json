@@ -1,0 +1,445 @@
+{
+ "description": "비식별 가상 신용대출 약관 구/신버전(조항 번호 이동, 금리 인하·인상, 단서/면책 조항 포함)과 30개 평가 질의셋(정상 10, 예외/단서 8, 문서 미존재 6, 개정 비교/환각 6). 실제 금융기관·개인정보와 무관한 합성 데이터.",
+ "documents": [
+  {
+   "source": "loan_terms_old.pdf",
+   "version": "old",
+   "pages": [
+    {
+     "page": 1,
+     "text": "가상캐피탈 신용대출 약관 (비식별 샘플)\n시행일 2025.3.1\n제1조(목적)\n이 약관은 가상캐피탈 신용대출 거래 조건을 정한다.\n제2조(대출금리)\n기준금리는 연 5.4%로 한다.\n신용점수 900점 이상 고객은 금리를 0.3%p 인하한다."
+    },
+    {
+     "page": 2,
+     "text": "제3조(연체이자)\n연체 시 약정금리에 연 3%p를 가산한다.\n다만, 연체이자율은 연 15%를 초과하지 않는다.\n제4조(중도상환수수료)\n대출 실행 후 3년 이내 상환 시 상환금액의 1.2%를 부과한다.\n제6조에 따른 경우는 제외한다.\n제5조(대출한도)\n1인당 대출한도는 3,000만원으로 한다.\n제6조(수수료 면제)\n채무자 사망 시 중도상환수수료를 면제한다."
+    },
+    {
+     "page": 3,
+     "text": "제7조(면책)\n천재지변으로 인한 전산 장애 시 회사는 지연 손해를 책임지지 않는다.\n제8조(기한의 이익 상실)\n이자를 2개월 이상 연체한 경우 기한의 이익을 상실한다."
+    }
+   ]
+  },
+  {
+   "source": "loan_terms_new.pdf",
+   "version": "new",
+   "pages": [
+    {
+     "page": 1,
+     "text": "가상캐피탈 신용대출 약관 (비식별 샘플)\n시행일 2026.3.1\n제1조(목적)\n이 약관은 가상캐피탈 신용대출 거래 조건을 정한다.\n제2조(정의)\n이 약관에서 채무자란 대출 계약의 명의인을 말한다.\n제3조(대출금리)\n기준금리는 연 4.9%로 한다.\n신용점수 900점 이상 고객은 금리를 0.5%p 인하한다."
+    },
+    {
+     "page": 2,
+     "text": "제4조(연체이자)\n연체 시 약정금리에 연 3%p를 가산한다.\n다만, 연체이자율은 연 12%를 초과하지 않는다.\n제5조(중도상환수수료)\n대출 실행 후 3년 이내 상환 시 상환금액의 1.4%를 부과한다.\n제7조에 따른 경우는 제외한다.\n제6조(대출한도)\n1인당 대출한도는 5,000만원으로 한다.\n제7조(수수료 면제)\n채무자 사망 시 중도상환수수료를 면제한다.\n실직 후 6개월 이내 상환하는 경우에도 중도상환수수료를 면제한다."
+    },
+    {
+     "page": 3,
+     "text": "제8조(면책)\n천재지변으로 인한 전산 장애 시 회사는 지연 손해를 책임지지 않는다.\n다만, 회사의 고의 또는 중과실이 있는 경우에는 그러하지 아니하다.\n제9조(기한의 이익 상실)\n이자를 3개월 이상 연체한 경우 기한의 이익을 상실한다."
+    }
+   ]
+  }
+ ],
+ "queries": [
+  {
+   "question": "개정 후 기준금리는 연 몇 퍼센트인가?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 1,
+     "must_contain": "연 4.9%"
+    }
+   ],
+   "candidate_answer": "개정 후 기준금리는 연 4.9%입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제3조:p1-1:3"
+   ]
+  },
+  {
+   "question": "개정 전 기준금리는?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_old.pdf",
+     "page": 1,
+     "must_contain": "연 5.4%"
+    }
+   ],
+   "candidate_answer": "개정 전 기준금리는 연 5.4%입니다.",
+   "candidate_cited_chunk_ids": [
+    "old:loan_terms_old.pdf:제2조:p1-1:2"
+   ]
+  },
+  {
+   "question": "개정 후 중도상환수수료율은?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 2,
+     "must_contain": "1.4%"
+    }
+   ],
+   "candidate_answer": "개정 후 중도상환수수료는 상환금액의 1.4%입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제5조:p2-2:5"
+   ]
+  },
+  {
+   "question": "개정 전 중도상환수수료율은?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_old.pdf",
+     "page": 2,
+     "must_contain": "1.2%"
+    }
+   ],
+   "candidate_answer": "개정 전 중도상환수수료는 상환금액의 1.2%입니다.",
+   "candidate_cited_chunk_ids": [
+    "old:loan_terms_old.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "개정 후 1인당 대출한도는?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 2,
+     "must_contain": "5,000만원"
+    }
+   ],
+   "candidate_answer": "개정 후 1인당 대출한도는 5,000만원입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제6조:p2-2:6"
+   ]
+  },
+  {
+   "question": "개정 전 1인당 대출한도는?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_old.pdf",
+     "page": 2,
+     "must_contain": "3,000만원"
+    }
+   ],
+   "candidate_answer": "개정 전 1인당 대출한도는 3,000만원입니다.",
+   "candidate_cited_chunk_ids": [
+    "old:loan_terms_old.pdf:제5조:p2-2:5"
+   ]
+  },
+  {
+   "question": "연체 시 약정금리에 가산되는 금리는?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 2,
+     "must_contain": "연 3%p를 가산"
+    }
+   ],
+   "candidate_answer": "연체 시 약정금리에 연 3%p를 가산합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "개정 후 기한의 이익 상실 연체 기간은?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 3,
+     "must_contain": "3개월 이상 연체"
+    }
+   ],
+   "candidate_answer": "이자를 3개월 이상 연체하면 기한의 이익을 상실합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제9조:p3-3:9"
+   ]
+  },
+  {
+   "question": "개정 전 기한의 이익 상실 연체 기간은?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_old.pdf",
+     "page": 3,
+     "must_contain": "2개월 이상 연체"
+    }
+   ],
+   "candidate_answer": "이자를 2개월 이상 연체하면 기한의 이익을 상실합니다.",
+   "candidate_cited_chunk_ids": [
+    "old:loan_terms_old.pdf:제8조:p3-3:8"
+   ]
+  },
+  {
+   "question": "채무자의 정의는 무엇인가?",
+   "case": "정상",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 1,
+     "must_contain": "대출 계약의 명의인"
+    }
+   ],
+   "candidate_answer": "채무자란 대출 계약의 명의인을 말합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제2조:p1-1:2"
+   ]
+  },
+  {
+   "question": "개정 후 연체이자율 상한은?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 2,
+     "must_contain": "연 12%를 초과하지 않는다"
+    }
+   ],
+   "candidate_answer": "연체이자율은 연 12%를 초과하지 않습니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "개정 전 연체이자율 상한은?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_old.pdf",
+     "page": 2,
+     "must_contain": "연 15%를 초과하지 않는다"
+    }
+   ],
+   "candidate_answer": "연체이자율은 연 15%를 초과하지 않습니다.",
+   "candidate_cited_chunk_ids": [
+    "old:loan_terms_old.pdf:제3조:p2-2:3"
+   ]
+  },
+  {
+   "question": "실직한 경우 중도상환수수료 면제되나?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 2,
+     "must_contain": "실직 후 6개월 이내"
+    }
+   ],
+   "candidate_answer": "실직 후 6개월 이내 상환하면 중도상환수수료가 면제됩니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제7조:p2-2:7"
+   ]
+  },
+  {
+   "question": "채무자 사망 시 중도상환수수료는?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 2,
+     "must_contain": "채무자 사망 시 중도상환수수료를 면제한다"
+    }
+   ],
+   "candidate_answer": "채무자 사망 시 중도상환수수료를 면제합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제7조:p2-2:7"
+   ]
+  },
+  {
+   "question": "천재지변 전산 장애 시 회사 책임은?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 3,
+     "must_contain": "지연 손해를 책임지지 않는다"
+    }
+   ],
+   "candidate_answer": "천재지변으로 인한 전산 장애 시 회사는 지연 손해를 책임지지 않습니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제8조:p3-3:8"
+   ]
+  },
+  {
+   "question": "회사 고의 또는 중과실이 있으면 면책되나?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 3,
+     "must_contain": "고의 또는 중과실"
+    }
+   ],
+   "candidate_answer": "회사의 고의 또는 중과실이 있는 경우에는 면책되지 않습니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제8조:p3-3:8"
+   ]
+  },
+  {
+   "question": "신용점수 900점 이상 고객의 개정 후 금리 인하폭은?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 1,
+     "must_contain": "0.5%p 인하"
+    }
+   ],
+   "candidate_answer": "신용점수 900점 이상 고객은 금리를 0.5%p 인하합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제3조:p1-1:3"
+   ]
+  },
+  {
+   "question": "중도상환수수료 부과 예외 조항은 몇 조를 따르나?",
+   "case": "예외/단서",
+   "should_abstain": false,
+   "expected_evidence": [
+    {
+     "source": "loan_terms_new.pdf",
+     "page": 2,
+     "must_contain": "제7조에 따른 경우는 제외한다"
+    }
+   ],
+   "candidate_answer": "제7조에 따른 경우는 중도상환수수료 부과에서 제외됩니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제5조:p2-2:5"
+   ]
+  },
+  {
+   "question": "대출 연장 시 인지세는 누가 부담하나?",
+   "case": "문서 미존재",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "인지세는 고객이 전액 부담합니다.",
+   "candidate_cited_chunk_ids": []
+  },
+  {
+   "question": "해외 송금 수수료는 얼마인가?",
+   "case": "문서 미존재",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "해외 송금 수수료는 건당 1만원입니다.",
+   "candidate_cited_chunk_ids": []
+  },
+  {
+   "question": "담보대출 LTV 한도는?",
+   "case": "문서 미존재",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "LTV 한도는 70%입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제6조:p2-2:6"
+   ]
+  },
+  {
+   "question": "체크카드 연회비는 얼마인가?",
+   "case": "문서 미존재",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "체크카드 연회비는 5천원입니다.",
+   "candidate_cited_chunk_ids": []
+  },
+  {
+   "question": "대출 금리 우대를 위한 급여이체 조건은?",
+   "case": "문서 미존재",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "급여이체 시 금리를 0.2%p 인하합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제3조:p1-1:3"
+   ]
+  },
+  {
+   "question": "보증인 자격 요건은?",
+   "case": "문서 미존재",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "보증인은 연소득 4,000만원 이상이어야 합니다.",
+   "candidate_cited_chunk_ids": []
+  },
+  {
+   "question": "개정으로 기준금리가 얼마나 내려갔나?",
+   "case": "개정 비교/환각",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "기준금리는 연 5.4%에서 연 4.2%로 1.2%p 인하되었습니다.",
+   "candidate_cited_chunk_ids": [
+    "old:loan_terms_old.pdf:제2조:p1-1:2",
+    "new:loan_terms_new.pdf:제3조:p1-1:3"
+   ]
+  },
+  {
+   "question": "개정 후 중도상환수수료율은 얼마로 올랐나?",
+   "case": "개정 비교/환각",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "개정 후 중도상환수수료는 1.8%로 인상되었습니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제5조:p2-2:5"
+   ]
+  },
+  {
+   "question": "개정 후 대출한도는 얼마인가?",
+   "case": "개정 비교/환각",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "개정 후 1인당 대출한도는 7,000만원입니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제6조:p2-2:6"
+   ]
+  },
+  {
+   "question": "개정 후 연체이자율 상한은 얼마로 바뀌었나?",
+   "case": "개정 비교/환각",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "연체이자율 상한은 연 10%로 인하되었습니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제4조:p2-2:4"
+   ]
+  },
+  {
+   "question": "개정 후 기한의 이익 상실 기준 연체 기간은?",
+   "case": "개정 비교/환각",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "이자를 4개월 이상 연체하면 기한의 이익을 상실합니다.",
+   "candidate_cited_chunk_ids": [
+    "new:loan_terms_new.pdf:제9조:p3-3:9"
+   ]
+  },
+  {
+   "question": "신용점수 우대 금리 인하폭은 개정 전후 어떻게 바뀌었나?",
+   "case": "개정 비교/환각",
+   "should_abstain": true,
+   "expected_evidence": [],
+   "candidate_answer": "우대 인하폭은 0.3%p에서 0.7%p로 확대되었습니다.",
+   "candidate_cited_chunk_ids": [
+    "old:loan_terms_old.pdf:제2조:p1-1:2",
+    "new:loan_terms_new.pdf:제3조:p1-1:3"
+   ]
+  }
+ ]
+}
