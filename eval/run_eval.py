@@ -92,6 +92,44 @@ def evaluate_verification(queries: list[dict], chunks_by_id: dict[str, Clause],
     return {**_abstain_metrics(queries, preds), "avg_ms": elapsed * 1000 / (len(queries) or 1)}
 
 
+def evaluate_e2e_generation(queries: list[dict], retriever, generate_fn, top_k: int = 3,
+                            min_relevance: float = 0.2) -> dict:
+    """실제 생성 모델 답변을 /ask와 동일한 경로(검색 → should_abstain → generate_fn → 게이트)로 평가한다.
+
+    generate_fn 예외(파싱 실패 포함)는 크래시 대신 parse 실패 + 보류로 처리한다.
+    """
+    from app.main import _format_context, _gate
+
+    preds: list[bool] = []
+    calls = parsed = 0
+    elapsed = 0.0
+    for q in queries:
+        t0 = time.perf_counter()
+        results = retriever.search(q["question"], top_k=top_k)
+        blocked, _ = should_abstain(results, min_relevance=min_relevance)
+        if not blocked:
+            retrieved = [r.clause for r in results]
+            calls += 1
+            try:
+                gen = generate_fn(_format_context(retrieved), q["question"])
+                if gen is None:
+                    raise ValueError("generate_fn returned None")
+                parsed += 1
+                blocked = _gate(gen, {c.chunk_id: c for c in retrieved})["abstained"]
+            except Exception:
+                blocked = True
+        elapsed += time.perf_counter() - t0
+        preds.append(blocked)
+    normal = [p for q, p in zip(queries, preds) if not q["should_abstain"]]
+    return {
+        **_abstain_metrics(queries, preds),
+        "parse_success_rate": parsed / calls if calls else 0.0,
+        "grounded_pass_rate": sum(not p for p in normal) / len(normal) if normal else 0.0,
+        "n_generated": calls,
+        "avg_ms": elapsed * 1000 / (len(queries) or 1),
+    }
+
+
 def make_local_embed_fn(dim: int = 256) -> EmbedFn:
     """오프라인 재현용 해시 임베딩(문자 bigram). 의미 임베딩이 아니라 어휘 유사도 근사다."""
     def embed(texts: list[str]) -> list[list[float]]:
@@ -181,6 +219,8 @@ def main() -> None:
     ap.add_argument("--chunk-size", type=int, default=80)
     ap.add_argument("--overlap", type=int, default=20)
     ap.add_argument("--openai", action="store_true", help="OpenAI 호환 임베딩 사용(OPENAI_API_KEY 또는 OPENAI_BASE_URL 필요)")
+    ap.add_argument("--generate", action="store_true",
+                    help="실제 LLM 생성 E2E 평가 추가(OPENAI_BASE_URL/OPENAI_MODEL/OPENAI_API_KEY, app/main.py와 동일 생성 함수)")
     args = ap.parse_args()
 
     dataset = json.loads(Path(args.dataset).read_text(encoding="utf-8"))
@@ -189,6 +229,18 @@ def main() -> None:
     else:
         embed_fn, name = make_local_embed_fn(), "로컬 해시 임베딩"
     print(run(dataset, embed_fn, name, args.top_k, args.chunk_size, args.overlap))
+    if args.generate:
+        load_dotenv()
+        if not _env("OPENAI_API_KEY") and not _env("OPENAI_BASE_URL"):
+            raise SystemExit("--generate 사용 시 OPENAI_API_KEY 또는 OPENAI_BASE_URL이 필요합니다.")
+        from app.main import get_generate_fn
+        clauses = build_chunks(dataset["documents"], "clause", args.chunk_size, args.overlap)
+        m = evaluate_e2e_generation(dataset["queries"], HybridRetriever(clauses, embed_fn), get_generate_fn(), args.top_k)
+        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        print("\n## ④ End-to-End 생성 평가 (" + model + ")\n\n" + _table(
+            ["parse 성공률", "근거 통과율", "거절 F1", "환각 차단율", "정상 답변 오차단율", "avg_ms"],
+            [[m["parse_success_rate"], m["grounded_pass_rate"], m["abstain_f1"],
+              m["hallucination_block_rate"], m["false_block_rate"], m["avg_ms"]]]))
 
 
 if __name__ == "__main__":

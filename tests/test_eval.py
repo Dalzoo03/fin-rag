@@ -103,3 +103,46 @@ def test_extended_dataset_schema_and_integrity():
         assert q["should_abstain"] or q["expected_evidence"]
         for ev in q["expected_evidence"]:
             assert ev["must_contain"] in docs[(ev["source"], ev["page"])], ev
+
+
+def _e2e_setup():
+    from app.main import GeneratedAnswer
+    clauses = split_into_clauses([{"source": "a.pdf", "page": 1, "text": "제1조(수수료)\n중도해지 수수료는 1.5%이다.\n제2조(이자)\n이자율은 3.0%이다."}])
+    ids = {c.clause_id: c.chunk_id for c in clauses}
+    queries = [
+        {"question": "중도해지 수수료", "should_abstain": False, "expected_evidence": []},
+        {"question": "이자율", "should_abstain": True, "expected_evidence": []},  # 모델이 환각 수치를 낼 질의
+        {"question": "우주여행 보험금", "should_abstain": True, "expected_evidence": []},  # 검색 보류
+    ]
+
+    def gen(context, question):
+        if "수수료" in question:
+            return GeneratedAnswer(answer="수수료는 1.5%입니다.", cited_chunk_ids=[ids["제1조"]], found_in_doc=True)
+        return GeneratedAnswer(answer="이자율은 9.9%입니다.", cited_chunk_ids=[ids["제2조"]], found_in_doc=True)
+    return BM25Retriever(clauses), queries, gen
+
+
+def test_e2e_generation_grounded_and_hallucination_blocked():
+    from eval.run_eval import evaluate_e2e_generation
+    retriever, queries, gen = _e2e_setup()
+    m = evaluate_e2e_generation(queries, retriever, gen, top_k=2)
+    assert m["parse_success_rate"] == 1.0
+    assert m["grounded_pass_rate"] == 1.0
+    assert m["abstain_f1"] == 1.0
+    assert m["hallucination_block_rate"] == 1.0
+    assert m["avg_ms"] >= 0.0
+
+
+def test_e2e_generation_exception_counts_as_parse_failure_and_abstains():
+    from eval.run_eval import evaluate_e2e_generation
+    retriever, queries, _ = _e2e_setup()
+
+    def broken(context, question):
+        raise ValueError("invalid JSON")
+    m = evaluate_e2e_generation(queries, retriever, broken, top_k=2)
+    assert m["n_generated"] >= 1
+    assert m["parse_success_rate"] == 0.0
+    assert m["grounded_pass_rate"] == 0.0
+    assert m["hallucination_block_rate"] == 1.0
+    assert m["abstain_f1"] == 0.8  # tp=2, fp=1
+    assert m["avg_ms"] >= 0.0

@@ -194,3 +194,45 @@
   - **Blocker:** 없음.
   - **참고 항목:** 게이트 없음 `0.000ms`는 고정값이며, 검증 `avg_ms`에는 검색 시간이 포함됨(순수 검증 오버헤드와 구분 필요).
 - **중재자 판단:** Task 8 완료 확정 (`feat/eval-latency-and-expanded-set` 유지, 사용자 명시 요청 전까지 `main` 머지·push 보류).
+
+---
+
+## 2026-12-06 17:35 — 작업 재개 & Task 9 선정 (End-to-End LLM 생성·검증 평가 모드)
+
+### 현재 상태 확인 (직접 검증)
+- **브랜치/커밋:** `main` (`13537d2`, clean working tree, `origin/main` 대비 ahead 3).
+- **로컬 모델:** Ollama `bge-m3:latest`, `qwen2.5:3b`, `qwen3.8:27b` 준비 완료.
+
+### 다음 작업 선정: Task 9 — `eval/run_eval.py --generate` End-to-End LLM 생성·검증 벤치마크
+- **선택 근거:** 향후 v2(`qwen2.5:3b` LoRA 파인튜닝)의 전·후 개선 효과를 동일 조건으로 입증하려면, 먼저 **합성 후보 답변이 아닌 실제 LLM(`qwen2.5:3b` + `bge-m3`)의 End-to-End 생성 결과**를 API(`/ask`)와 동일한 파이프라인(`should_abstain` → `generate_fn` → `verify_grounded_answer`)으로 측정하는 베이스라인이 필수임.
+- **고려한 대안과 포기 이유:**
+  - *대안:* 바로 LoRA 파인튜닝 스크립트부터 작성 → 파인튜닝 전(Base `qwen2.5:3b`) 실측 베이스라인과 실패 케이스 분석 없이 학습하면 동일 조건 전·후 비교가 불가능함.
+- **담당 및 설정:** Claude (`claude-opus-5-5`, `effort: low`, `feat/e2e-generation-eval` 브랜치) → 완료 후 Codex 독립 검증 → 실제 로컬 `qwen2.5:3b` + `bge-m3` 30문항 베이스라인 실측.
+
+---
+
+## 2026-12-06 17:36 — Task 9 Claude 완료 (`451d768`) → Codex 독립 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_5698e1390ddd`)
+- **브랜치/커밋:** `feat/e2e-generation-eval` / `451d768`
+- **변경 내용:** `eval/run_eval.py`에 `evaluate_e2e_generation` + `--generate` 추가 (`app.main._format_context`, `_gate` 재사용), `tests/test_eval.py`에 오프라인 단위 테스트 2건 추가.
+- **Claude 보고 검증 결과:** `.venv/bin/pytest` 44 passed. 실제 Ollama 실행은 미실행.
+- **다음 액션:** 커밋 `451d768` 고정 후 Codex 독립 검증 워커 실행.
+
+---
+
+## 2026-12-06 17:37 — Task 9 Codex 검증 완료 & 실제 로컬 `qwen2.5:3b` + `bge-m3` 베이스라인 실측
+
+- **Codex 독립 검증 (`451d768`):** `.venv/bin/pytest -v` **44 passed**. 정상 경로는 API(`/ask`)와 동일 확인. (`generate_fn` 예외→보류 변환은 소형 모델 JSON 실패 시 벤치마크 중단을 막기 위한 의도된 스펙으로 유지.)
+- **실제 로컬 `qwen2.5:3b` + `bge-m3` End-to-End 베이스라인 (`eval/sample_dataset.json`, 12문항, API 비용 0원):**
+  - `parse 성공률`: **1.000**
+  - `근거 통과율 (grounded_pass_rate)`: **0.500**
+  - `거절 F1 (abstain_f1)`: **0.364**
+  - `환각 차단율`: **0.333** / `정상 답변 오차단율`: **0.500**
+  - `평균 지연시간 (avg_ms)`: **2654.989 ms** (~2.65초/질의)
+- **중재자 분석 및 판단:**
+  - Base `qwen2.5:3b`는 구조화 출력(JSON)은 100% 성공하지만, 긴 `chunk_id` 정확 인용과 수치·거절 규칙 준수가 크게 떨어짐(`근거 통과율 0.500`, `거절 F1 0.364`).
+  - 이는 **v2(`qwen2.5:3b` LoRA 파인튜닝)의 전·후 개선 효과를 입증할 최적의 베이스라인 수치**임.
+- **다음 결정 필요 (사용자 확인):**
+  1. `feat/e2e-generation-eval`을 `main`에 머지할지 여부
+  2. 다음으로 **v2: `qwen2.5:3b` 로컬 LoRA 파인튜닝(`mlx-lm` 설치 및 학습/전후 비교)**을 바로 진행할지 여부
