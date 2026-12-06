@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -84,21 +85,46 @@ def get_embed_fn() -> EmbedFn:
     return embed
 
 
+JSON_ONLY_INSTRUCTION = '반드시 {"answer": "...", "cited_chunk_ids": ["..."], "found_in_doc": true} 형식의 JSON 객체만 출력하라.'
+_CODE_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+
+
+def parse_generated_answer(raw_text: str) -> GeneratedAnswer:
+    """코드펜스·앞뒤 설명을 걷어내고 첫 '{'~마지막 '}' JSON 객체를 GeneratedAnswer로 파싱한다."""
+    fence = _CODE_FENCE.search(raw_text)
+    text = fence.group(1) if fence else raw_text
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end < start:
+        raise ValueError("응답에서 JSON 객체를 찾을 수 없습니다.")
+    return GeneratedAnswer.model_validate_json(text[start:end + 1])
+
+
 def get_generate_fn() -> GenerateFn:
     def generate(context: str, question: str) -> GeneratedAnswer:
         from openai import OpenAI
 
         client = OpenAI(api_key=_require_api_key(), base_url=_env("OPENAI_BASE_URL"))
-        completion = client.beta.chat.completions.parse(
-            model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": f"문서:\n{context}\n\n질문: {question}"},
-            ],
-            response_format=GeneratedAnswer,
-            temperature=0,
-        )
-        return completion.choices[0].message.parsed
+        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": f"문서:\n{context}\n\n질문: {question}"},
+        ]
+        try:
+            completion = client.beta.chat.completions.parse(
+                model=model,
+                messages=messages,
+                response_format=GeneratedAnswer,
+                temperature=0,
+            )
+            parsed = completion.choices[0].message.parsed
+        except Exception:
+            parsed = None
+        if parsed is not None:
+            return parsed
+        # json_schema 강제 디코딩 미지원 서버(mlx_lm.server 등) fallback: 원문에서 JSON 추출.
+        json_messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n" + JSON_ONLY_INSTRUCTION}, *messages[1:]]
+        raw = client.chat.completions.create(model=model, messages=json_messages, temperature=0)
+        return parse_generated_answer(raw.choices[0].message.content or "")
     return generate
 
 

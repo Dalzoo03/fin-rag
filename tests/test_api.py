@@ -138,3 +138,37 @@ def test_whitespace_base_url_is_treated_as_unset(monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "   ")
     with pytest.raises(HTTPException):
         _require_api_key()
+
+
+def test_parse_generated_answer_variants():
+    import pytest
+    from app.main import parse_generated_answer
+
+    body = '{"answer": "연 3.0%입니다.", "cited_chunk_ids": ["c1"], "found_in_doc": true}'
+    for raw in (body, f"```json\n{body}\n```", f"답변은 다음과 같습니다:\n{body}\n이상입니다."):
+        gen = parse_generated_answer(raw)
+        assert gen.answer == "연 3.0%입니다." and gen.cited_chunk_ids == ["c1"] and gen.found_in_doc
+    for bad in ("JSON 없음", '{"answer": "x", "found_in_doc": }'):
+        with pytest.raises(ValueError):
+            parse_generated_answer(bad)
+
+
+def test_generate_fallback_calls_create_with_json_instruction(monkeypatch):
+    import sys
+    import types
+    from unittest.mock import MagicMock
+
+    from app.main import JSON_ONLY_INSTRUCTION, get_generate_fn
+
+    client = MagicMock()
+    client.beta.chat.completions.parse.side_effect = RuntimeError("json_schema unsupported")
+    client.chat.completions.create.return_value.choices = [MagicMock(message=MagicMock(
+        content='```json\n{"answer": "a", "cited_chunk_ids": ["c1"], "found_in_doc": true}\n```'))]
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=lambda **kw: client))
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+
+    gen = get_generate_fn()("ctx", "q")
+
+    assert gen.cited_chunk_ids == ["c1"] and gen.found_in_doc
+    system = client.chat.completions.create.call_args.kwargs["messages"][0]
+    assert system["role"] == "system" and JSON_ONLY_INSTRUCTION in system["content"]

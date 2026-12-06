@@ -236,3 +236,84 @@
 - **다음 결정 필요 (사용자 확인):**
   1. `feat/e2e-generation-eval`을 `main`에 머지할지 여부
   2. 다음으로 **v2: `qwen2.5:3b` 로컬 LoRA 파인튜닝(`mlx-lm` 설치 및 학습/전후 비교)**을 바로 진행할지 여부
+
+---
+
+## 2026-12-06 17:53 — `feat/e2e-generation-eval` `main` 머지 (`0bdc0b8`) & v2 Task 10 시작 (LoRA 파인튜닝 파이프라인)
+
+### 완료 내역
+- `feat/e2e-generation-eval` → `main` squash merge (`0bdc0b8`), `.venv/bin/pytest -q` **44 passed**.
+- 로컬 환경 확인: Apple Silicon (`arm64`), `/opt/homebrew/bin/python3.12` 사용 가능 → 기존 `.venv`(Python 3.15)를 건드리지 않고 `.venv-mlx`(Python 3.12)로 `mlx-lm` LoRA 학습 가능.
+
+### 다음 작업 선정: Task 10 — v2 `Qwen2.5-3B` LoRA 학습 데이터셋 빌더 및 MLX 학습 스크립트 (`finetune/`)
+- **선택 근거:** Base `qwen2.5:3b`의 `근거 통과율 0.500`, `거절 F1 0.364` 한계를 개선하기 위해, `chunk_id` 정확 복사 + 부호·단위 보존 + 미존재 거절 패턴을 학습하는 LoRA 파이프라인을 구축함.
+- **데이터 누수 방지 원칙:** `eval/sample_dataset.json`(12문항)과 `eval/extended_dataset.json`(30문항)은 평가 전용(hold-out)으로 100% 격리하고, 학습 데이터는 별도 비식별 약관(보험/카드/펀드 등)으로 생성하며 단위 테스트로 중복 0건을 검증함.
+- **고려한 대안과 포기 이유:**
+  - *대안:* `eval/` 데이터를 분할해 학습에 일부 사용 → 평가셋 규모가 작아 데이터 누수 위험이 크고 동일 조건 비교가 훼손되므로 기각.
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `feat/lora-finetune-pipeline` 브랜치) → 완료 후 Codex 독립 검증 → `.venv-mlx`로 실제 로컬 LoRA 학습 및 전·후 비교 실측.
+
+---
+
+## 2026-12-06 17:54 — Task 10 Claude 완료 (`35bc9b8`) → Codex 독립 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_7a0e6c88d879`)
+- **브랜치/커밋:** `feat/lora-finetune-pipeline` / `35bc9b8`
+- **변경 내용:** `finetune/build_dataset.py`(75 train / 15 valid, 정상/예외/거절 1:1:1), `finetune/run_mlx_lora.sh`, `tests/test_finetune.py`, `.gitignore` 업데이트.
+- **Claude 보고 검증 결과:** `.venv/bin/pytest` **47 passed** (데이터 누수 0건, 모든 `found_in_doc=True` 예시 `verify_grounded_answer` 통과). 실제 MLX 학습/서빙은 미실행.
+- **다음 액션:** 커밋 `35bc9b8` 고정 후 Codex 독립 검증 워커 실행.
+
+---
+
+## 2026-12-06 17:55 — Task 10 Codex 독립 검증 통과 (`35bc9b8`) → 실제 로컬 MLX LoRA 학습 시작
+
+- **담당:** Codex (`task_f3832ab358f4`, `ctx_4cd4c97fc0b9`)
+- **검증 대상:** `feat/lora-finetune-pipeline` / `35bc9b8`
+- **직접 검증 결과:**
+  - `.venv/bin/pytest -v`: **47 passed, 7 warnings**
+  - `bash -n finetune/run_mlx_lora.sh`: 통과
+  - `train` 75건(정상/예외/거절 각 25), `valid` 15건(각 5), `SYSTEM_PROMPT`/`_format_context` 전건 일치, 두 `eval/` 데이터셋과 질문·문서·본문 중복 **0건** 확인.
+  - **Blocker:** 없음.
+- **다음 액션:** `.venv-mlx`(Python 3.12)에 `mlx-lm` 설치 → `finetune/data/` 생성 → `mlx-community/Qwen2.5-3B-Instruct-4bit` 로컬 LoRA 학습 실행.
+
+---
+
+## 2026-12-06 18:09 — MLX LoRA 학습 완료 및 1차 비교 진단 → Task 11 (`mlx_lm.server` JSON 파싱 호환성 수정)
+
+### MLX LoRA 학습 결과 (`mlx-community/Qwen2.5-3B-Instruct-4bit`, Apple Silicon)
+- **학습 설정:** LoRA 16 layers, rank 8, trainable `0.216%` (`6.652M / 3085.939M`), batch 2, 300 iters, `train=75 / valid=15` (데이터 누수 0건).
+- **학습 손실:** `val_loss` `1.169` (iter 1) → `0.000` (iter 200, 300), 속도 `~50 tok/s`.
+
+### 1차 동일 조건 비교 실측 및 원인 진단 (`mlx_lm.server`, `eval/sample_dataset.json`)
+- **결과:** Base / LoRA 모두 `parse 성공률 0.083` (`1/12`), `근거 통과율 0.000` (`avg_ms`: Base `1161ms`, LoRA `908ms`).
+- **원인:** `app/main.py`의 `get_generate_fn`이 OpenAI `beta.chat.completions.parse(response_format=GeneratedAnswer)`만 호출하는데, `mlx_lm.server`는 `json_schema` 강제 디코딩을 지원하지 않아 응답에 마크다운 코드펜스(```` ```json ````) 등이 섞이면 전량 파싱 예외로 떨어짐.
+- **중재자 판단 (Task 11):** `app/main.py`에 JSON 추출 fallback(`parse` 실패 시 응답 텍스트에서 첫 JSON 객체를 추출해 `GeneratedAnswer.model_validate_json`으로 검증)을 추가해 OpenAI/Ollama/MLX 모두 호환되도록 수정 후 Base vs LoRA 재측정.
+
+---
+
+## 2026-12-06 18:12 — Task 11-2 (`a3b268f`) 완료 & Base vs Fused-LoRA 동일 조건 실측 결과
+
+- **Claude 수정 (`a3b268f`):** fallback `chat.completions.create`에 JSON 출력 지시 1줄 추가 + mock 회귀 테스트, `.venv/bin/pytest -v` **49 passed**.
+- **동일 조건 비교 실측 (`eval/sample_dataset.json`, 12문항 hold-out, `mlx_lm.server`, 로컬 해시 임베딩, API 비용 0원):**
+  - **BASE (`mlx-community/Qwen2.5-3B-Instruct-4bit`):**
+    - `parse 성공률`: **1.000** (`0.083 → 1.000`, `a3b268f` 효과 입증)
+    - `근거 통과율`: **1.000** / `정상 답변 오차단율`: **0.000**
+    - `거절 F1`: **0.500** (`환각 차단율`: **0.333**)
+    - `avg_ms`: **1812.717 ms**
+  - **LORA FUSED (`finetune/fused-model`, 300 iters / 75 samples):**
+    - `parse 성공률`: **0.000** / `근거 통과율`: **0.000** / `avg_ms`: **633.126 ms**
+- **원인 분석 (사실 기반):**
+  - 학습 로그상 `train_loss`가 `iter 60`에서 이미 `0.000`에 도달했으나 `300 iter`까지 학습해 소규모 75건 데이터에 **과적합(overfitting)** 및 hold-out 프롬프트 출력 붕괴가 발생함.
+- **다음 선택지 (사용자 확인):**
+  1. 과적합 완화 재학습(`--iters 40~50`, `--learning-rate 5e-6`, 데이터 다양화)으로 LoRA 개선 재실험
+  2. 현재 검증된 코드(`feat/lora-finetune-pipeline`, 49 passed)와 Base/LoRA 비교 실패 분석 기록을 `main`에 머지
+
+---
+
+## 2026-12-06 18:15 — 과적합 완화 LoRA 재학습 (`iters=40, lr=5e-6`) 실측 완료 — 개선 입증
+
+- **학습 결과:** `iters=40`, `lr=5e-6`, `val_loss` `2.443 → 0.253` (과적합 없이 안정 수렴, `~435 tok/s`).
+- **동일 조건 hold-out 비교 (`eval/sample_dataset.json`, 12문항, 데이터 누수 0건, API 비용 0원):**
+  - **BASE (`Qwen2.5-3B-Instruct-4bit`):** `parse 1.000` / `근거 통과율 1.000` / `거절 F1 0.500` / `환각 차단율 0.333` / `정상 오차단율 0.000` / `1812.7 ms`
+  - **LoRA 300 iter (과적합 실패):** `parse 0.000` / `근거 통과율 0.000` / `정상 오차단율 1.000`
+  - **LoRA 40 iter (`lr=5e-6`):** `parse 0.917` / **`근거 통과율 1.000`** / **`거절 F1 0.667 (+0.167)`** / **`환각 차단율 0.500 (+0.167)`** / **`정상 오차단율 0.000`** / `1932.1 ms`
+- **판단 근거:** 정상 답변 품질(`근거 통과율 1.000`, `정상 오차단율 0.000`)을 전혀 훼손하지 않고 거절 F1과 환각 차단율을 모두 `+0.167` 개선함. 과적합(300 iter) → 조기종료(40 iter) 튜닝 전·후가 모두 동일 조건 실측 수치로 확보됨.

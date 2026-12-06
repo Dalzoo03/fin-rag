@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 .env
 .pytest_cache/
+finetune/data/
+finetune/adapters*/
+finetune/fused*/
+.venv-mlx/
