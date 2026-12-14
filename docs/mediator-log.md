@@ -384,3 +384,40 @@
 - **중재자 분석 (핵심 발견):**
   - 단문 합성 약관으로 학습한 LoRA-40은 실문서에서도 **JSON 형식 준수율(`0.850 → 0.950`)과 속도(`-8.6%`)**를 개선했으나, 조항당 1,000~2,500자에 달하는 **장문 실문서에서는 과보류(`false_block 0.143`)**가 나타나 `abstain_f1`은 BASE(`0.909`)가 더 높았음.
   - 이는 합성 데이터와 실제 장문 약관 간 **길이·문체 분포 차이(Distribution Shift)**를 실측으로 확인한 결과이며, v3에서 장문 실문서 패턴 보강 학습의 명확한 근거가 됨.
+
+---
+
+## 2026-12-15 01:24 — v3(3단계) 시작: Task 13 — Agentic RAG 교차 참조 자율 탐색 루프 (`feat/agentic-crossref-rag`)
+
+### 작업 선정 근거
+- 실제 KB은행 약관(`kb_loan_terms.pdf`) 분석 결과 `제8조→제7조`, `제10조→제7조·제9조`, `제12조→제10조`, `제18조→제16조` 등 조항 간 교차 참조가 빈번함.
+- 기존 Single-shot RAG(`POST /ask`)는 검색 1회로 끝나 참조 대상 조항의 조건·수치를 누락하거나 검증 게이트에서 차단될 위험이 있음.
+- **고려한 대안과 포기 이유:**
+  - *대안:* LangGraph 등 무거운 에이전트 프레임워크 도입 → 의존성 증가 및 디버깅 복잡도 상승. 표준 Python 상태 루프 + 명시적 도구(`search_clauses`, `get_clause`) + `ToolTrace` 기록 + `max_steps` 상한으로 구현하는 것이 최소 변경·테스트 용이성·면접 설명력 모두 우수.
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `feat/agentic-crossref-rag` 브랜치) → 완료 후 Codex 독립 검증 → 실제 KB은행 PDF로 Single-shot vs Agentic RAG 교차 참조 비교 실측.
+
+---
+
+## 2026-12-15 01:25 — Task 13 Claude 완료 (`d07a536`) + 실제 KB PDF 교차 참조 비교 실측 → Codex 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_45ecd2ac0b06`)
+- **브랜치/커밋:** `feat/agentic-crossref-rag` / `d07a536`
+- **변경 내용:** `app/agent.py` (`ToolTrace`, `AgentResult`, `extract_clause_refs`, `AgentTools`, `run_agentic_rag`), `app/main.py` (`POST /ask/agent`), `tests/test_agent.py` (9개 테스트).
+- **Claude 보고 검증 결과:** `.venv/bin/pytest` **61 passed** (기존 52 + 신규 9).
+- **실제 KB은행 PDF(`kb_loan_terms.pdf`) 교차 참조 4문항 비교 실측 (`top_k=1`, `max_steps=3`):**
+  - Single-shot RAG: 참조 대상 조항 Recall **`1/4 (25%)`** (`제8조`만 찾고 `제7조` 누락, `제18조`만 찾고 `제16조` 누락, `제12조`만 찾고 `제10조` 누락)
+  - **Agentic RAG:** 참조 대상 조항 Recall **`4/4 (100%)`** (`제8조→제7조`, `제18조→제16조`, `제12조→제10조` 자율 탐색 완료)
+- **다음 액션:** Codex 독립 검증 워커(`task_1cd81bf6a4ab`) 결과 대기.
+
+---
+
+## 2026-12-15 01:26 — Task 13 Codex 독립 검증 통과 (`d07a536`) — v3 Agentic RAG 완료
+
+- **담당:** Codex (`task_1cd81bf6a4ab`, `ctx_51cca59fcda9`)
+- **검증 대상:** `feat/agentic-crossref-rag` / `d07a536`
+- **직접 검증 결과:**
+  - `.venv/bin/pytest -v`: **61 passed, 7 warnings** (`0.47s`)
+  - 참조 추출(공백·중복·자기참조·가지조항), 동일 `source` 우선 조회, `visited` 순환 차단, `max_steps` 라운드 상한, `_gate` 검증 실패 시 `ABSTAIN_MESSAGE` 교체, `POST /ask/agent` 계약 및 기존 `POST /ask` 미변경 확인.
+  - **Blocker:** 없음.
+  - **참고 항목:** `max_steps <= 0` 입력 검증 부재(기본 API 경로 영향 없음), `steps_used`는 도구 호출 수가 아닌 라운드 수.
+- **중재자 판단:** v3 Agentic RAG(Task 13) 완료 확정. `README.md`에 v3 기능 및 실문서 교차 참조 실측 결과를 반영해 커밋하고 사용자 머지·푸시 승인 대기.

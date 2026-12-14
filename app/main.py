@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from app.agent import AgentResult, run_agentic_rag
 from app.chunker import Clause, split_into_clauses
 from app.diff import ClauseDiff, match_clauses
 from app.parser import extract_pages, load_data_dir
@@ -171,6 +172,17 @@ def ask(req: AskRequest, embed_fn: EmbedFn = Depends(get_embed_fn),
     gen = generate_fn(_format_context(retrieved), req.question)
     # 검증 대상은 이번에 검색·제공된 청크로 한정한다.
     return AskResponse(**_gate(gen, {c.chunk_id: c for c in retrieved}))
+
+
+@app.post("/ask/agent", response_model=AgentResult)
+def ask_agent(req: AskRequest, embed_fn: EmbedFn = Depends(get_embed_fn),
+              generate_fn: GenerateFn = Depends(get_generate_fn)):
+    pages = load_data_dir(DATA_DIR)
+    if not pages:
+        raise HTTPException(status_code=400, detail="data/ 폴더에 PDF 파일을 먼저 넣어주세요.")
+    clauses = split_into_clauses(pages)
+    return run_agentic_rag(req.question, clauses, HybridRetriever(clauses, embed_fn=embed_fn), generate_fn,
+                           top_k=TOP_K)
 
 
 def _resolve_data_pdf(name: str) -> Path:
