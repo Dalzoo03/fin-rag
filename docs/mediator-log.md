@@ -317,3 +317,70 @@
   - **LoRA 300 iter (과적합 실패):** `parse 0.000` / `근거 통과율 0.000` / `정상 오차단율 1.000`
   - **LoRA 40 iter (`lr=5e-6`):** `parse 0.917` / **`근거 통과율 1.000`** / **`거절 F1 0.667 (+0.167)`** / **`환각 차단율 0.500 (+0.167)`** / **`정상 오차단율 0.000`** / `1932.1 ms`
 - **판단 근거:** 정상 답변 품질(`근거 통과율 1.000`, `정상 오차단율 0.000`)을 전혀 훼손하지 않고 거절 F1과 환각 차단율을 모두 `+0.167` 개선함. 과적합(300 iter) → 조기종료(40 iter) 튜닝 전·후가 모두 동일 조건 실측 수치로 확보됨.
+
+---
+
+## 2026-12-15 01:04 — v2.1 실제 공개 금융 약관 PDF 실측 시작 & 실문서 실패 케이스 3건 발견
+
+### 실문서 확보 (로컬 `data/`, `.gitignore`로 커밋 제외)
+- `data/kb_loan_terms.pdf` (KB국민은행 은행여신거래기본약관 기업용, 2023.04 개정, 2p)
+- `data/woori_loan_terms.pdf` (우리은행 은행여신거래기본약관 가계용, 2021.03 개정, 2p)
+
+### 실문서 투입 시 발견된 실제 실패 케이스 (Before 수치)
+1. **괄호 없는 조항 제목 누락:** KB 약관은 `제1조 적용범위` 형식이라 `app/chunker.py`가 26개 조항 모두 `title=""`로 파싱함.
+2. **PDF 띄어쓰기 붕괴로 조항 분할 실패:** 우리은행 PDF 추출 시 `제1 조적용범위`, `제2 조어음채권과여신채권`처럼 `제N`과 `조` 사이에 공백이 들어가고 `조`와 제목이 붙어, 26개 조항이 **단 3개 청크(`p.1`, `제4조의2`, `제4조의3`)로 뭉개짐**.
+3. **결과:** KB(26개) vs 우리(3개) `match_clauses` 매칭률 **0% (`removed: 26, added: 3`)**로 완전 붕괴.
+
+### 다음 작업 선정: Task 12 — 실문서 PDF 조항 분할·제목 추출 개선 (`feat/real-pdf-chunker-fix`)
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`) → 완료 후 Codex 독립 검증 → 동일 실문서 PDF 2종으로 Before vs After 매칭률·분할 수 비교 실측.
+
+---
+
+## 2026-12-15 01:05 — Task 12 Claude 완료 (`921aff7`) + 실문서 Before/After 실측 → Codex 독립 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_6cc6960ebc26`)
+- **브랜치/커밋:** `feat/real-pdf-chunker-fix` / `921aff7`
+- **실문서 Before vs After (`kb_loan_terms.pdf` vs `woori_loan_terms.pdf`):**
+  - **우리은행 조항 분할:** `3개` → **`24개`** (`p.1` + 23조항, 제목 정상 추출)
+  - **KB국민은행 조항 제목 추출:** `0/25` → **`25/25`**
+  - **KB vs 우리은행 `match_clauses` 매칭 수:** **`0건` (`0%`) → `17건` (`73.9%`, 23개 우리 조항 기준)**
+  - **번호 밀림 실제 매칭 성공 사례:** `제17조→제16조`, `제18조→제17조`, `제21조→제19조`, `제22조→제20조`, `제23조→제21조`
+- **Claude 보고 검증 결과:** `.venv/bin/pytest` **51 passed**.
+- **다음 액션:** Codex 독립 검증 워커(`task_f611f9e6d2c4`) 결과 대기.
+
+---
+
+## 2026-12-15 01:05 — Task 12 Codex 검증 완료 (`921aff7`) → Blocker 1건 Claude 수정 지시
+
+- **담당:** Codex (`task_f611f9e6d2c4`, `ctx_d6daf31290c5`)
+- **직접 검증 결과:** `.venv/bin/pytest -v` **51 passed**, 실제 KB(26청크)·우리은행(24청크) 파싱 정상 확인.
+- **발견된 Blocker 1건:** `app/chunker.py:36-41`에서 문장형 remainder(`제2조 적용하여야 합니다.`)가 들어오면 제목만 비우고 `("제2조", "")` 헤더로 반환해 가짜 조항으로 오분할함.
+- **중재자 판단:** 괄호 없는 문장형 remainder는 `None`으로 헤더 판정 자체를 거부하도록 기존 Claude 워커(`dispatch:ctx_5e9b591db2f2`)에 수정 지시.
+
+---
+
+## 2026-12-15 01:06 — Task 12 Claude Blocker 수정 완료 (`fcf76fc`) → Codex 재검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_10a0c7b5e51f`)
+- **브랜치/커밋:** `feat/real-pdf-chunker-fix` / `fcf76fc`
+- **변경 내용:** 괄호 없는 문장형 remainder(`.`/`다` 종결 또는 30자 초과) 시 `match_header`가 `None` 반환하도록 수정 + 회귀 테스트 추가.
+- **Claude 보고 검증 결과:** `.venv/bin/pytest -v` **52 passed**, 실제 KB 26 / 우리은행 24청크 유지.
+- **다음 액션:** 기존 Codex 워커(`dispatch:ctx_d6daf31290c5`)로 재검증 전달.
+
+---
+
+## 2026-12-15 01:13 — Task 12 Codex 재검증 통과 (`fcf76fc`) & v2.1 실문서 20문항 실측 완료
+
+- **Codex 재검증 (`fcf76fc`):** `.venv/bin/pytest -v` **52 passed, Blocker 0건**. 실제 KB(26청크)·우리은행(24청크) 회귀 없음 확인.
+- **실문서 KB국민은행 PDF(`kb_loan_terms.pdf`, 2p, 26청크, 20문항: 정상 14 + 거절 6) 실측 결과:**
+  - **검색 (`top_k=3`):**
+    - `Length BM25 (300/50, 60청크)`: `Recall@3 0.929`, `MRR 0.893`, `0.17 ms`
+    - `Clause BM25 (26청크)`: `Recall@3 0.929`, **`MRR 0.929`**, `0.08 ms`
+    - `Vector bge-m3`: `Recall@3 0.929`, **`MRR 0.929`**, `50.21 ms`
+    - `Hybrid bge-m3`: `Recall@3 0.929`, **`MRR 0.929`**, `37.32 ms`
+  - **E2E 생성 (`Hybrid bge-m3`, API 비용 0원):**
+    - **BASE (`Qwen2.5-3B-Instruct-4bit`):** `parse 0.850`, **`grounded_pass 1.000`**, **`abstain_f1 0.909`**, `hall_block 0.833`, `false_block 0.000`, `8569.5 ms`
+    - **LoRA-40 (`finetune/fused-model-40`):** **`parse 0.950 (+0.100)`**, `grounded_pass 0.857`, `abstain_f1 0.769`, `hall_block 0.833`, `false_block 0.143`, **`7836.2 ms (-8.6%)`**
+- **중재자 분석 (핵심 발견):**
+  - 단문 합성 약관으로 학습한 LoRA-40은 실문서에서도 **JSON 형식 준수율(`0.850 → 0.950`)과 속도(`-8.6%`)**를 개선했으나, 조항당 1,000~2,500자에 달하는 **장문 실문서에서는 과보류(`false_block 0.143`)**가 나타나 `abstain_f1`은 BASE(`0.909`)가 더 높았음.
+  - 이는 합성 데이터와 실제 장문 약관 간 **길이·문체 분포 차이(Distribution Shift)**를 실측으로 확인한 결과이며, v3에서 장문 실문서 패턴 보강 학습의 명확한 근거가 됨.

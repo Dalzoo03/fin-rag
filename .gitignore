@@ -7,3 +7,4 @@ finetune/data/
 finetune/adapters*/
 finetune/fused*/
 .venv-mlx/
+data/*.pdf
