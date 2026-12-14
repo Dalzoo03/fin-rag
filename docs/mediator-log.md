@@ -421,3 +421,57 @@
   - **Blocker:** 없음.
   - **참고 항목:** `max_steps <= 0` 입력 검증 부재(기본 API 경로 영향 없음), `steps_used`는 도구 호출 수가 아닌 라운드 수.
 - **중재자 판단:** v3 Agentic RAG(Task 13) 완료 확정. `README.md`에 v3 기능 및 실문서 교차 참조 실측 결과를 반영해 커밋하고 사용자 머지·푸시 승인 대기.
+
+---
+
+## 2026-12-15 01:41 — v4(4단계) 시작: Task 14 — MCP 서버화 (`feat/mcp-server`)
+
+### 작업 선정 근거
+- 기존 `fin-rag`의 조항 검색·교차 참조 확장·구/신 약관 비교·근거 검증 기능을 HTTP API뿐 아니라 표준 **MCP(Model Context Protocol)** 도구로 노출해 Claude Desktop·Cursor·Antigravity 등 외부 AI 에이전트에서 바로 호출 가능하게 확장.
+- **의존성 판단:** 공식 `mcp` Python SDK(`mcp>=1.0.0`, `FastMCP`)가 Python 3.15 arm64 wheel을 공식 지원하므로 직접 JSON-RPC 파서를 짜는 대신 표준 SDK를 채택(`requirements.txt` 추가).
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `feat/mcp-server` 브랜치) → 완료 후 Codex 독립 검증 → 실제 KB/우리은행 PDF로 MCP 도구 호출 검증.
+
+---
+
+## 2026-12-15 01:43 — Task 14 Claude 완료 (`931eb71`) + 실문서 MCP 도구 3종 스모크 테스트 → Codex 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_539efe0d0e02`)
+- **브랜치/커밋:** `feat/mcp-server` / `931eb71`
+- **변경 내용:** `requirements.txt` (`mcp>=2.0.0`), `app/mcp_server.py` (`MCPServer("fin-rag")`, 도구 3종), `tests/test_mcp.py` (7개 테스트).
+- **Claude 보고 검증 결과:** `.venv/bin/pytest` **68 passed** (기존 61 + 신규 7).
+- **실제 KB/우리은행 PDF MCP 도구 3종 라이브 스모크 테스트 결과:**
+  1. `search_financial_terms`: `primary=['제18조']`, `cross_ref=['제16조']`, `should_abstain=False`
+  2. `compare_financial_terms('kb_loan_terms.pdf', 'woori_loan_terms.pdf')`: `{'modified': 17, 'added': 7, 'removed': 9, 'unchanged': 0}`
+  3. `verify_financial_answer`: 정상 `passed=True`, 환각(`999일`) `passed=False` (`unverified=['999일']`)
+- **다음 액션:** Codex 독립 검증 워커(`task_e5b052c4ed8c`) 결과 대기.
+
+---
+
+## 2026-12-15 01:43 — Task 14 Codex 검증 완료 (`931eb71`) → 보안 Blocker 1건 Claude 수정 지시
+
+- **담당:** Codex (`task_e5b052c4ed8c`, `ctx_e3b0e3927385`)
+- **직접 검증 결과:** `.venv/bin/pytest -v` **68 passed**, MCP 3종 등록 및 `compare` 경로 이탈 차단 정상 확인.
+- **발견된 보안 Blocker 1건:** `app/mcp_server.py`의 `_load_clauses`가 `load_data_dir`를 그대로 사용해 `data/link.pdf -> /outside/external.pdf` 외부 심볼릭 링크가 `search_financial_terms`와 `verify_financial_answer`에서 읽히는 보안 결함 재현.
+- **중재자 판단:** 보안 경계 결함이므로 기존 Claude 워커(`dispatch:ctx_71da2b618da1`)에 외부 symlink 차단 및 회귀 테스트 추가 즉시 지시.
+
+---
+
+## 2026-12-15 01:44 — Task 14 Claude 보안 Blocker 수정 완료 (`6a258ee`) → Codex 재검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_d82851616c66`)
+- **브랜치/커밋:** `feat/mcp-server` / `6a258ee`
+- **변경 내용:** `_load_clauses`가 `_resolve_pdf`를 통과한 PDF만 읽고 외부 심볼릭 링크는 건너뛰도록 수정 + `test_search_and_verify_never_read_external_symlink` 회귀 테스트 추가.
+- **Claude 보고 검증 결과:** `.venv/bin/pytest -v` **69 passed**.
+- **다음 액션:** 기존 Codex 워커(`dispatch:ctx_e3b0e3927385`)로 재검증 전달.
+
+---
+
+## 2026-12-15 01:44 — Task 14 Codex 재검증 통과 (`6a258ee`) — v4 MCP 서버 완료
+
+- **담당:** Codex (`task_3b570d1acc0a`, `ctx_9ef7224c3d9c`)
+- **검증 대상:** `feat/mcp-server` / `6a258ee` (`931eb71..6a258ee`)
+- **직접 검증 결과:**
+  - `.venv/bin/pytest -v`: **69 passed, 7 warnings** (`0.77s`)
+  - 외부 PDF symlink(`data/link.pdf -> outside/external.pdf`) 독립 재현에서 `search`·`verify` 모두 `extract_pages` 호출 **0회**로 보안 Blocker 완전 해소 확인.
+  - **잔여 Blocker:** 없음.
+- **중재자 판단:** v4 MCP 서버(Task 14) 완료 확정. `README.md`에 MCP 실행법과 도구 3종 명세를 반영해 커밋하고 사용자 머지·푸시 승인 대기.

@@ -138,7 +138,20 @@ uvicorn app.main:app --reload
   - Single-shot RAG: 참조 대상 조항 Recall **`1/4 (25%)`**
   - **Agentic RAG:** 참조 대상 조항 Recall **`4/4 (100%)`** (`제8조→제7조`, `제18조→제16조`, `제12조→제10조` 자율 탐색 완료)
 
-## 알려진 제한사항 (v3)
+## v4 MCP 서버 (`app/mcp_server.py`)
+
+공식 `mcp>=2.0.0` (`MCPServer("fin-rag")`) SDK로 핵심 금융 약관 기능을 외부 AI 에이전트(Claude Desktop, Cursor 등)에서 바로 호출할 수 있는 표준 MCP 도구 3종으로 노출합니다.
+
+- `search_financial_terms(question, top_k=3, include_cross_refs=True, data_dir="data")` — 조항 단위 검색 + 1-hop 교차 참조 자동 확장 + 보류 판단
+- `compare_financial_terms(old_pdf, new_pdf, data_dir="data")` — 구/신 약관 조항 매칭 및 수치 변경점 Diff (`data_dir` 외부 경로·심볼릭 링크 차단)
+- `verify_financial_answer(answer, cited_chunk_ids, data_dir="data")` — 외부 에이전트가 작성한 답변의 `chunk_id`·부호·단위 수치 원문 대조 검증
+
+```bash
+# MCP stdio 서버 실행
+python -m app.mcp_server
+```
+
+## 알려진 제한사항 (v4)
 
 - **수치 검증 범위:** 답변의 수치(부호·단위 포함)가 *실제로 인용된 조항 원문*에 존재하는지만 확인합니다. 해당 수치가 같은 조건·주어에 대한 것인지는 보장하지 않습니다.
 - **문서 구조:** 복잡한 표·각주 구조 파싱은 v3 범위 밖입니다.
