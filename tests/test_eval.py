@@ -146,3 +146,30 @@ def test_e2e_generation_exception_counts_as_parse_failure_and_abstains():
     assert m["hallucination_block_rate"] == 1.0
     assert m["abstain_f1"] == 0.8  # tp=2, fp=1
     assert m["avg_ms"] >= 0.0
+
+
+def _run_cli(monkeypatch, *args):
+    import sys
+
+    import pytest
+
+    from eval import run_eval
+    monkeypatch.setattr(sys, "argv", ["run_eval", "--dataset", "eval/sample_dataset.json", *args])
+    with pytest.raises(SystemExit) as exc:
+        run_eval.main()
+        raise SystemExit(0)
+    return exc.value.code
+
+
+def test_eval_gate_passes_with_reachable_thresholds(monkeypatch):
+    assert _run_cli(monkeypatch, "--min-recall", "0.5", "--min-abstain-f1", "0.5") == 0
+
+
+def test_eval_gate_fails_on_recall_regression(monkeypatch, capsys):
+    assert _run_cli(monkeypatch, "--min-recall", "1.01") == 1
+    assert "min-recall" in capsys.readouterr().err
+
+
+def test_eval_gate_fails_on_abstain_f1_regression(monkeypatch, capsys):
+    assert _run_cli(monkeypatch, "--min-abstain-f1", "1.01") == 1
+    assert "min-abstain-f1" in capsys.readouterr().err

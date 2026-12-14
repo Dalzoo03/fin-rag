@@ -475,3 +475,36 @@
   - 외부 PDF symlink(`data/link.pdf -> outside/external.pdf`) 독립 재현에서 `search`·`verify` 모두 `extract_pages` 호출 **0회**로 보안 Blocker 완전 해소 확인.
   - **잔여 Blocker:** 없음.
 - **중재자 판단:** v4 MCP 서버(Task 14) 완료 확정. `README.md`에 MCP 실행법과 도구 3종 명세를 반영해 커밋하고 사용자 머지·푸시 승인 대기.
+
+---
+
+## 2026-12-15 01:52 — v5(5단계) 시작: Task 15 — LLMOps 관측성·트레이싱 및 GitHub Actions 평가 회귀 CI (`feat/llmops-ci-and-tracing`)
+
+### 작업 선정 근거
+- 1~4단계(RAG·LoRA·실문서·Agentic·MCP)에 이어 프로덕션 AI 운영의 핵심인 **① 구조화 트레이싱/메트릭 관측성(`GET /metrics`)**과 **② PR/Push 시 자동 평가 회귀 차단 CI(`.github/workflows/ci.yml`)**를 추가해 5단계 AI 엔지니어링 스택을 완결함.
+- **프라이버시/보안 원칙 (`AGENTS.md` 준수):** 트레이스 로그에는 질문 원문·금융 약관 본문·API 키를 절대 기록하지 않고, 익명 메타데이터(`trace_id`, `endpoint`, `latency_ms`, `abstained`, `verification_passed`, `steps_used`, `citations_count`)만 기록.
+- **고려한 대안과 포기 이유:** 외부 유료/호스팅 SaaS(Langfuse/Datadog) 연동 대신, 표준 라이브러리 기반 JSONL 트레이서 + `/metrics` 집계 + GitHub Actions 회귀 게이트로 구성해 외부 키 없이 누구나 재현 가능하게 유지.
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `feat/llmops-ci-and-tracing` 브랜치) → 완료 후 Codex 독립 검증.
+
+---
+
+## 2026-12-15 01:53 — Task 15 Claude 완료 (`6ee75a7`) → Codex 독립 검증 인계
+
+- **담당:** Claude (`claude-opus-5-5`, `effort: low`, `task_fcc89ebb1f57`)
+- **브랜치/커밋:** `feat/llmops-ci-and-tracing` / `6ee75a7`
+- **변경 내용:** `app/telemetry.py`, `app/main.py` (`/ask`, `/ask/agent`, `/compare` 트레이싱 + `GET /metrics`), `eval/run_eval.py` (`--min-recall`, `--min-abstain-f1` 회귀 게이트), `.github/workflows/ci.yml`, `tests/test_telemetry.py`, `tests/test_eval.py`.
+- **Claude 보고 검증 결과:** `.venv/bin/pytest -v` **76 passed** (기존 69 + 신규 7), `sample`·`extended` 회귀 게이트 CLI 모두 exit 0.
+- **다음 액션:** Codex 독립 검증 워커 실행 대기.
+
+---
+
+## 2026-12-15 01:54 — Task 15 Codex 독립 검증 통과 (`6ee75a7`) — v5 LLMOps 완료 (5단계 완결)
+
+- **담당:** Codex (`task_f2eb97a63314`, `ctx_6ae7d470a9af`)
+- **검증 대상:** `feat/llmops-ci-and-tracing` / `6ee75a7`
+- **직접 검증 결과:**
+  - `.venv/bin/pytest -v`: **76 passed, 7 warnings**
+  - 회귀 게이트 CLI(`sample`·`extended`, `--min-recall 0.9 --min-abstain-f1 0.95`) 모두 exit 0, 임계값 `1.01` 실패 경로 exit 1 확인.
+  - `.github/workflows/ci.yml` YAML 문법 파싱 통과, `/ask`·`/ask/agent`·`/compare` 트레이싱 및 JSONL 민감정보 배제, `GET /metrics` 집계 확인.
+  - **Blocker:** 없음.
+- **중재자 판단:** v5 LLMOps(Task 15) 완료 확정. `README.md` 갱신 커밋 후 사용자 머지·푸시 승인 대기.

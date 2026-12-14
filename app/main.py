@@ -1,5 +1,6 @@
 import os
 import re
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -11,6 +12,7 @@ from app.agent import AgentResult, run_agentic_rag
 from app.chunker import Clause, split_into_clauses
 from app.diff import ClauseDiff, match_clauses
 from app.parser import extract_pages, load_data_dir
+from app.telemetry import RequestTrace, trace_store
 from app.retriever import EmbedFn, HybridRetriever, make_openai_embed_fn
 from app.verifier import ABSTAIN_MESSAGE, VerificationResult, should_abstain, verify_grounded_answer
 
@@ -150,14 +152,34 @@ def _gate(gen: GeneratedAnswer, available: dict[str, Clause]) -> dict:
             "abstained": False, "verification": ver}
 
 
+def _record_trace(endpoint: str, start: float, resp: AskResponse | AgentResult, steps_used: int = 1) -> None:
+    ver = resp.verification
+    trace_store.record(RequestTrace(
+        endpoint=endpoint, latency_ms=(time.perf_counter() - start) * 1000, abstained=resp.abstained,
+        verification_passed=ver.passed, steps_used=steps_used, citations_count=len(resp.citations),
+        invalid_chunk_count=len(ver.invalid_chunk_ids), unverified_number_count=len(ver.unverified_numbers)))
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
+@app.get("/metrics")
+def metrics():
+    return trace_store.summary()
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest, embed_fn: EmbedFn = Depends(get_embed_fn),
         generate_fn: GenerateFn = Depends(get_generate_fn)):
+    start = time.perf_counter()
+    resp = _ask(req, embed_fn, generate_fn)
+    _record_trace("/ask", start, resp)
+    return resp
+
+
+def _ask(req: AskRequest, embed_fn: EmbedFn, generate_fn: GenerateFn) -> AskResponse:
     pages = load_data_dir(DATA_DIR)
     if not pages:
         raise HTTPException(status_code=400, detail="data/ 폴더에 PDF 파일을 먼저 넣어주세요.")
@@ -177,12 +199,15 @@ def ask(req: AskRequest, embed_fn: EmbedFn = Depends(get_embed_fn),
 @app.post("/ask/agent", response_model=AgentResult)
 def ask_agent(req: AskRequest, embed_fn: EmbedFn = Depends(get_embed_fn),
               generate_fn: GenerateFn = Depends(get_generate_fn)):
+    start = time.perf_counter()
     pages = load_data_dir(DATA_DIR)
     if not pages:
         raise HTTPException(status_code=400, detail="data/ 폴더에 PDF 파일을 먼저 넣어주세요.")
     clauses = split_into_clauses(pages)
-    return run_agentic_rag(req.question, clauses, HybridRetriever(clauses, embed_fn=embed_fn), generate_fn,
+    resp = run_agentic_rag(req.question, clauses, HybridRetriever(clauses, embed_fn=embed_fn), generate_fn,
                            top_k=TOP_K)
+    _record_trace("/ask/agent", start, resp, steps_used=resp.steps_used)
+    return resp
 
 
 def _resolve_data_pdf(name: str) -> Path:
@@ -196,6 +221,13 @@ def _resolve_data_pdf(name: str) -> Path:
 
 @app.post("/compare", response_model=CompareResponse)
 def compare(req: CompareRequest, generate_fn: GenerateFn = Depends(get_generate_fn)):
+    start = time.perf_counter()
+    resp = _compare(req, generate_fn)
+    _record_trace("/compare", start, resp)
+    return resp
+
+
+def _compare(req: CompareRequest, generate_fn: GenerateFn) -> CompareResponse:
     old_path, new_path = _resolve_data_pdf(req.old_pdf), _resolve_data_pdf(req.new_pdf)
     old_clauses = split_into_clauses(extract_pages(old_path), version="old")
     new_clauses = split_into_clauses(extract_pages(new_path), version="new")

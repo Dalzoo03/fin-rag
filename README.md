@@ -151,7 +151,12 @@ uvicorn app.main:app --reload
 python -m app.mcp_server
 ```
 
-## 알려진 제한사항 (v4)
+## v5 LLMOps — 관측성 트레이싱 & 평가 회귀 CI (`app/telemetry.py`, `.github/workflows/ci.yml`)
+
+- **프라이버시 안전 트레이싱 & 메트릭 (`GET /metrics`):** `/ask`, `/ask/agent`, `/compare` 호출 시 질문 원문·금융 문서 본문·API 키는 제외하고 지연시간(`latency_ms`), 검증 통과/보류 여부, 스텝 수, 인용 수만 메모리 링버퍼(최근 1,000건) 및 선택적 JSONL(`FIN_RAG_TRACE_LOG`)로 기록해 실시간 집계합니다.
+- **평가 회귀 차단 CI (`.github/workflows/ci.yml`):** `main` push 및 PR마다 Python 3.12 환경에서 전체 `pytest`와 두 평가셋(`sample`, `extended`)의 `--min-recall 0.9 --min-abstain-f1 0.95` 회귀 게이트를 자동 실행합니다.
+
+## 알려진 제한사항 (v5)
 
 - **수치 검증 범위:** 답변의 수치(부호·단위 포함)가 *실제로 인용된 조항 원문*에 존재하는지만 확인합니다. 해당 수치가 같은 조건·주어에 대한 것인지는 보장하지 않습니다.
 - **문서 구조:** 복잡한 표·각주 구조 파싱은 v3 범위 밖입니다.

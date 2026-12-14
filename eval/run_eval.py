@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -164,6 +165,21 @@ def _table(header: list[str], rows: list[list]) -> str:
 
 
 def run(dataset: dict, embed_fn: EmbedFn, embed_name: str, top_k: int, chunk_size: int, overlap: int) -> str:
+    return run_with_metrics(dataset, embed_fn, embed_name, top_k, chunk_size, overlap)[0]
+
+
+def check_gates(gate: dict, min_recall: float | None, min_abstain_f1: float | None) -> list[str]:
+    """회귀 게이트: 임계값 미달 사유 목록(빈 목록이면 통과)."""
+    failures = []
+    if min_recall is not None and gate["clause_bm25_recall"] < min_recall:
+        failures.append(f"조항 분할 BM25 Recall {gate['clause_bm25_recall']:.4f} < --min-recall {min_recall}")
+    if min_abstain_f1 is not None and gate["abstain_f1"] < min_abstain_f1:
+        failures.append(f"검증 후 abstain_f1 {gate['abstain_f1']:.4f} < --min-abstain-f1 {min_abstain_f1}")
+    return failures
+
+
+def run_with_metrics(dataset: dict, embed_fn: EmbedFn, embed_name: str, top_k: int, chunk_size: int,
+                     overlap: int) -> tuple[str, dict]:
     docs, queries = dataset["documents"], dataset["queries"]
     clause_chunks = build_chunks(docs, "clause", chunk_size, overlap)
     length_chunks = build_chunks(docs, "length", chunk_size, overlap)
@@ -186,12 +202,13 @@ def run(dataset: dict, embed_fn: EmbedFn, embed_name: str, top_k: int, chunk_siz
           for name, m in (("검증 전 (게이트 없음)", before), ("검증 후 (검색 보류 + chunk_id·수치 검증)", after))]
 
     n_ret = r1[0][-2]
+    gate = {"clause_bm25_recall": r1[1][2], "abstain_f1": after["abstain_f1"]}
     return "\n\n".join([
         f"# Fin-RAG 3종 비교 실험\n\n질의 {len(queries)}개 (검색 평가 대상 {n_ret}개, 차단 대상 {sum(q['should_abstain'] for q in queries)}개), top_k={top_k}",
         "## ① 청킹: 길이 분할 vs 조항 분할 (BM25)\n\n" + _table(["방식", "청크 수", f"Recall@{top_k}", "MRR", "n", "avg_ms"], r1),
         "## ② 검색: BM25 vs 벡터 vs 하이브리드 (조항 분할)\n\n" + _table(["검색기", f"Recall@{top_k}", "MRR", "n", "avg_ms"], r2),
         "## ③ 근거 검증 게이트 전·후\n\n" + _table(["설정", "환각 차단율", "정상 답변 오차단율", "거절 F1", "avg_ms"], r3),
-    ])
+    ]), gate
 
 
 def _rm(m: dict) -> list:
@@ -221,6 +238,8 @@ def main() -> None:
     ap.add_argument("--openai", action="store_true", help="OpenAI 호환 임베딩 사용(OPENAI_API_KEY 또는 OPENAI_BASE_URL 필요)")
     ap.add_argument("--generate", action="store_true",
                     help="실제 LLM 생성 E2E 평가 추가(OPENAI_BASE_URL/OPENAI_MODEL/OPENAI_API_KEY, app/main.py와 동일 생성 함수)")
+    ap.add_argument("--min-recall", type=float, default=None, help="조항 분할 BM25 Recall@k 하한(미달 시 exit 1)")
+    ap.add_argument("--min-abstain-f1", type=float, default=None, help="검증 후 거절 F1 하한(미달 시 exit 1)")
     args = ap.parse_args()
 
     dataset = json.loads(Path(args.dataset).read_text(encoding="utf-8"))
@@ -228,7 +247,13 @@ def main() -> None:
         embed_fn, name = openai_embed_from_env()
     else:
         embed_fn, name = make_local_embed_fn(), "로컬 해시 임베딩"
-    print(run(dataset, embed_fn, name, args.top_k, args.chunk_size, args.overlap))
+    report, gate = run_with_metrics(dataset, embed_fn, name, args.top_k, args.chunk_size, args.overlap)
+    print(report)
+    failures = check_gates(gate, args.min_recall, args.min_abstain_f1)
+    if failures:
+        for f in failures:
+            print(f"[회귀 게이트 실패] {f}", file=sys.stderr)
+        sys.exit(1)
     if args.generate:
         load_dotenv()
         if not _env("OPENAI_API_KEY") and not _env("OPENAI_BASE_URL"):
